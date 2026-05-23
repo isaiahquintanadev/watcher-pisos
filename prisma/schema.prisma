@@ -1,0 +1,109 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ListingStatus {
+  ACTIVE
+  UNAVAILABLE
+  REMOVED
+}
+
+model Zone {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  slug        String    @unique
+  description String?
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  listings    Listing[]
+}
+
+model Listing {
+  id              String        @id @default(cuid())
+  source          String
+  externalId      String
+  url             String
+  title           String
+  description     String?
+  imageUrl        String?
+  propertyType    String?
+  zoneName        String
+  zoneId          String?
+  price           Int?
+  area            Int?
+  rooms           Int?
+  pricePerSquare  Int?
+  status          ListingStatus @default(ACTIVE)
+  isOpportunity   Boolean       @default(false)
+  score           Int           @default(0)
+  firstSeenAt     DateTime      @default(now())
+  lastSeenAt      DateTime      @default(now())
+  lastCheckedAt   DateTime      @default(now())
+  notifiedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  zone            Zone?         @relation(fields: [zoneId], references: [id])
+
+  @@unique([source, externalId])
+  @@index([source])
+  @@index([status])
+  @@index([isOpportunity])
+  @@index([propertyType])
+  @@index([zoneName])
+  @@index([firstSeenAt])
+}
+
+model WatchSource {
+  id                String   @id @default(cuid())
+  key               String   @unique
+  name              String
+  baseUrl           String
+  listingUrl        String
+  isActive          Boolean  @default(true)
+  crawlDelaySeconds Int      @default(30)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+model WatchZone {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  keywords    String[] @default([])
+  postalCodes String[] @default([])
+  isActive    Boolean  @default(true)
+  priority    Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model SearchSettings {
+  id               String   @id @default("default")
+  allowedTypes     String[] @default([])
+  excludedKeywords String[] @default([])
+  maxPrice         Int?
+  minArea          Int?
+  minRooms         Int?
+  scanIntervalMinutes Int     @default(60)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model ScanRun {
+  id              String   @id @default(cuid())
+  source          String
+  startedAt       DateTime @default(now())
+  finishedAt      DateTime?
+  ok              Boolean  @default(false)
+  foundCount      Int      @default(0)
+  createdCount    Int      @default(0)
+  updatedCount    Int      @default(0)
+  unavailableCount Int     @default(0)
+  errorMessage    String?
+}

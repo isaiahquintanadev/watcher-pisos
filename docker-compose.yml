@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-watcher_pisos}
+      POSTGRES_USER: ${POSTGRES_USER:-watcher}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-watcher}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-watcher} -d ${POSTGRES_DB:-watcher_pisos}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-watcher}:${POSTGRES_PASSWORD:-watcher}@db:5432/${POSTGRES_DB:-watcher_pisos}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+    restart: unless-stopped
+    command: npm run worker:loop
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-watcher}:${POSTGRES_PASSWORD:-watcher}@db:5432/${POSTGRES_DB:-watcher_pisos}
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
