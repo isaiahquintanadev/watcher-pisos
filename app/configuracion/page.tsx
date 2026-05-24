@@ -1,9 +1,19 @@
 import { revalidatePath } from "next/cache";
 import Link from "next/link";
-import { ensureDefaultSearchConfig } from "@/lib/search-config";
+import { ZoneTagsInput } from "@/app/zone-tags-input";
+import { ensureDefaultSearchConfig, getPropertyTypeLabel } from "@/lib/search-config";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
+
+const PROPERTY_TYPE_OPTIONS = [
+  "apartamento",
+  "atico",
+  "casa",
+  "chalet",
+  "duplex",
+  "piso",
+];
 
 async function getConfigData() {
   await ensureDefaultSearchConfig();
@@ -43,51 +53,39 @@ export default async function ConfiguracionPage() {
         </header>
 
         <section className="mt-5 rounded-lg border border-[#d8c2aa] bg-[#fffdf9] p-4 shadow-sm">
-          <h2 className="text-lg font-semibold">Reglas de guardado</h2>
+          <h2 className="text-lg font-semibold">Avisos</h2>
           <form action={updateSettings} className="mt-4 grid gap-4 md:grid-cols-2">
-            <Field label="Tipos permitidos">
+            <Field label="Email para avisos">
               <input
-                name="allowedTypes"
-                defaultValue={data.settings.allowedTypes.join(", ")}
+                name="notificationEmail"
+                type="email"
+                defaultValue={data.settings.notificationEmail ?? ""}
                 className="input"
+                placeholder="tu@email.com"
               />
               <p className="mt-1 text-xs font-normal text-[#887565]">
-                Ejemplo: piso, chalet, casa, atico, duplex. Si lo dejas vacio, admite todos.
+                Se avisara solo cuando entren anuncios nuevos que coincidan con los tipos seleccionados.
               </p>
             </Field>
-            <Field label="Palabras excluidas">
-              <input
-                name="excludedKeywords"
-                defaultValue={data.settings.excludedKeywords.join(", ")}
-                className="input"
-              />
+            <fieldset className="block text-sm font-semibold text-[#6f6255]">
+              <legend>Tipos que generan aviso</legend>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {PROPERTY_TYPE_OPTIONS.map((type) => (
+                  <TypeCheckbox
+                    key={type}
+                    label={getPropertyTypeLabel(type)}
+                    name="notificationTypes"
+                    value={type}
+                    defaultChecked={data.settings.notificationTypes.includes(type)}
+                  />
+                ))}
+              </div>
               <p className="mt-1 text-xs font-normal text-[#887565]">
-                Se compara contra titulo y descripcion normalizados.
+                Si no marcas ninguno, no se enviaran avisos.
               </p>
-            </Field>
-            <Field label="Precio maximo">
-              <input name="maxPrice" type="number" defaultValue={data.settings.maxPrice ?? ""} className="input" />
-            </Field>
-            <Field label="Superficie minima">
-              <input name="minArea" type="number" defaultValue={data.settings.minArea ?? ""} className="input" />
-            </Field>
-            <Field label="Habitaciones minimas">
-              <input name="minRooms" type="number" defaultValue={data.settings.minRooms ?? ""} className="input" />
-            </Field>
-            <Field label="Periodo de scraping (minutos)">
-              <input
-                name="scanIntervalMinutes"
-                type="number"
-                min="1"
-                defaultValue={data.settings.scanIntervalMinutes}
-                className="input"
-              />
-              <p className="mt-1 text-xs font-normal text-[#887565]">
-                Lo usa el scheduler web en desarrollo y el worker periodico en produccion.
-              </p>
-            </Field>
+            </fieldset>
             <div className="md:col-span-2">
-              <SubmitButton>Guardar reglas</SubmitButton>
+              <SubmitButton>Guardar avisos</SubmitButton>
             </div>
           </form>
         </section>
@@ -120,26 +118,19 @@ export default async function ConfiguracionPage() {
         </section>
 
         <section className="mt-5 rounded-lg border border-[#d8c2aa] bg-[#fffdf9] p-4 shadow-sm">
-          <h2 className="text-lg font-semibold">Zonas</h2>
-          <div className="mt-4 space-y-3">
-            {data.zones.map((zone) => (
-              <form
-                key={zone.id}
-                action={updateZone}
-                className="grid gap-3 rounded-lg border border-[#eee3d8] bg-[#fffaf4] p-3 md:grid-cols-[140px_minmax(0,1fr)_180px_90px_100px]"
-              >
-                <input type="hidden" name="id" value={zone.id} />
-                <label className="flex items-center gap-2 text-sm font-semibold">
-                  <input name="isActive" type="checkbox" defaultChecked={zone.isActive} />
-                  {zone.name}
-                </label>
-                <input name="keywords" defaultValue={zone.keywords.join(", ")} className="input" />
-                <input name="postalCodes" defaultValue={zone.postalCodes.join(", ")} className="input" />
-                <input name="priority" type="number" defaultValue={zone.priority} className="input" />
-                <SubmitButton>Guardar</SubmitButton>
-              </form>
-            ))}
-          </div>
+          <h2 className="text-lg font-semibold">Zonas de busqueda</h2>
+          <form action={updateZones} className="mt-4">
+            <Field label="Zonas activas">
+              <ZoneTagsInput initialTags={formatZoneTags(data.zones)} />
+              <p className="mt-1 text-xs font-normal text-[#887565]">
+                Usa barrios, municipios o codigos postales. Ejemplo:
+                Astrabudua, 48950, Leioa, Elexalde.
+              </p>
+            </Field>
+            <div className="mt-3">
+              <SubmitButton>Guardar zonas</SubmitButton>
+            </div>
+          </form>
         </section>
       </div>
     </main>
@@ -163,18 +154,43 @@ function SubmitButton({ children }: { children: React.ReactNode }) {
   );
 }
 
+function TypeCheckbox({
+  label,
+  name,
+  value,
+  defaultChecked,
+}: {
+  label: string;
+  name: string;
+  value: string;
+  defaultChecked: boolean;
+}) {
+  return (
+    <label className="cursor-pointer">
+      <input
+        name={name}
+        value={value}
+        type="checkbox"
+        defaultChecked={defaultChecked}
+        className="peer sr-only"
+      />
+      <span className="block rounded-md border border-[#d8c2aa] bg-[#fff8ed] px-3 py-2 text-sm font-semibold text-[#704626] transition peer-checked:border-[#7b4e2e] peer-checked:bg-[#7b4e2e] peer-checked:text-white hover:bg-[#efe1d0] peer-checked:hover:bg-[#6a4329]">
+        {label}
+      </span>
+    </label>
+  );
+}
+
 async function updateSettings(formData: FormData) {
   "use server";
+
+  const notificationEmail = String(formData.get("notificationEmail") ?? "").trim();
 
   await prisma.searchSettings.update({
     where: { id: "default" },
     data: {
-      allowedTypes: parseList(formData.get("allowedTypes")),
-      excludedKeywords: parseList(formData.get("excludedKeywords")),
-      maxPrice: parseOptionalInt(formData.get("maxPrice")),
-      minArea: parseOptionalInt(formData.get("minArea")),
-      minRooms: parseOptionalInt(formData.get("minRooms")),
-      scanIntervalMinutes: Math.max(1, parseOptionalInt(formData.get("scanIntervalMinutes")) ?? 60),
+      notificationEmail: notificationEmail || null,
+      notificationTypes: formData.getAll("notificationTypes").map(String),
     },
   });
 
@@ -198,28 +214,77 @@ async function updateSource(formData: FormData) {
   revalidatePath("/configuracion");
 }
 
-async function updateZone(formData: FormData) {
+async function updateZones(formData: FormData) {
   "use server";
 
-  await prisma.watchZone.update({
-    where: { id: String(formData.get("id")) },
-    data: {
-      isActive: formData.get("isActive") === "on",
-      keywords: parseList(formData.get("keywords")),
-      postalCodes: parseList(formData.get("postalCodes")),
-      priority: parseOptionalInt(formData.get("priority")) ?? 0,
-    },
+  const zones = parseZoneLines(formData.get("zones"));
+
+  await prisma.watchZone.updateMany({
+    data: { isActive: false },
   });
+
+  for (const [index, zone] of zones.entries()) {
+    await prisma.watchZone.upsert({
+      where: { slug: zone.slug },
+      update: {
+        name: zone.name,
+        keywords: zone.keywords,
+        postalCodes: zone.postalCodes,
+        priority: zones.length - index,
+        isActive: true,
+      },
+      create: {
+        name: zone.name,
+        slug: zone.slug,
+        keywords: zone.keywords,
+        postalCodes: zone.postalCodes,
+        priority: zones.length - index,
+        isActive: true,
+      },
+    });
+  }
 
   revalidatePath("/");
   revalidatePath("/configuracion");
 }
 
-function parseList(value: FormDataEntryValue | null) {
+function formatZoneTags(
+  zones: Awaited<ReturnType<typeof getConfigData>>["zones"],
+) {
+  return zones
+    .filter((zone) => zone.isActive)
+    .map((zone) => ({
+      label: zone.name,
+      value: zone.name,
+    }));
+}
+
+function parseZoneLines(value: FormDataEntryValue | null) {
   return String(value ?? "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((name) => {
+      const keywords = [name];
+      const postalCodes = /^\d{4,5}$/.test(name) ? [name] : [];
+
+      return {
+        name,
+        slug: normalizeForSlug(name),
+        keywords,
+        postalCodes,
+      };
+    })
+    .filter((zone, index, zones) => zones.findIndex((item) => item.slug === zone.slug) === index);
+}
+
+function normalizeForSlug(value: string) {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 function parseOptionalInt(value: FormDataEntryValue | null) {

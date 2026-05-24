@@ -33,29 +33,127 @@ export function calculatePricePerSquare(price?: number, area?: number) {
 
 export function calculateScore(listing: NormalizedListing) {
   let score = 0;
+  let maxScore = 100;
+  const text = normalizeText(`${listing.title} ${listing.description ?? ""}`);
+  const propertyType = listing.propertyType ?? inferListingPropertyType(listing.title);
+  const isResidential = ["apartamento", "atico", "casa", "chalet", "duplex", "piso"].includes(propertyType);
+
+  if (!isResidential) {
+    maxScore = Math.min(maxScore, 10);
+  }
 
   if (listing.zoneSlug === "astrabudua") {
     score += 35;
+  } else if (listing.zoneSlug === "leioa") {
+    score += 22;
+  } else if (listing.zoneSlug === "erandio") {
+    score += 5;
   }
 
-  if (listing.price && listing.price <= 190000) {
-    score += 30;
+  if (hasAny(text, ["lamiako", "lamako"])) {
+    score -= 25;
+    maxScore = Math.min(maxScore, 45);
   }
 
-  if (listing.area && listing.area >= 65) {
-    score += 15;
+  if (listing.price) {
+    if (listing.price <= 260000) {
+      score += 25;
+    } else if (listing.price <= 280000) {
+      score += 18;
+    } else if (listing.price <= 300000) {
+      score += 10;
+    } else {
+      score -= 35;
+      maxScore = Math.min(maxScore, 30);
+    }
   }
 
-  if (listing.rooms && listing.rooms >= 2) {
+  if (listing.rooms) {
+    if (listing.rooms >= 3) {
+      score += 18;
+    } else {
+      score -= 45;
+      maxScore = Math.min(maxScore, 25);
+    }
+  }
+
+  if (listing.area && listing.area >= 75) {
+    score += 5;
+  }
+
+  if (hasAny(text, ["sin ascensor", "no tiene ascensor", "no dispone de ascensor"])) {
+    score -= 55;
+    maxScore = Math.min(maxScore, 20);
+  } else if (hasAny(text, ["ascensor", "elevador"])) {
+    score += 18;
+  }
+
+  if (hasAny(text, ["interior"])) {
+    score -= 55;
+    maxScore = Math.min(maxScore, 20);
+  }
+
+  if (hasAny(text, ["exterior", "luminoso", "luminosa", "mucha luz", "soleado", "soleada"])) {
+    score += 18;
+  }
+
+  if (hasAny(text, ["terraza", "balcon", "balcones"])) {
+    score += 20;
+  }
+
+  if (hasAny(text, ["trastero", "camarote", "despensa"])) {
+    score += 8;
+  }
+
+  if (
+    hasAny(text, [
+      "a reformar",
+      "para reformar",
+      "reforma integral",
+      "necesita reforma",
+      "necesita actualizar",
+    ])
+  ) {
+    score -= 55;
+    maxScore = Math.min(maxScore, 20);
+  } else if (hasAny(text, ["reformado", "reformada", "buen estado", "entrar a vivir"])) {
     score += 10;
   }
 
-  const pricePerSquare = calculatePricePerSquare(listing.price, listing.area);
-  if (pricePerSquare && pricePerSquare <= 2700) {
-    score += 10;
+  if (hasAny(text, ["orientacion sur", "orientacion este", "buena orientacion"])) {
+    score += 8;
   }
 
-  return score;
+  return Math.max(0, Math.min(maxScore, score));
+}
+
+function hasAny(text: string, keywords: string[]) {
+  return keywords.some((keyword) => text.includes(normalizeText(keyword)));
+}
+
+function normalizeText(value: string) {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function inferListingPropertyType(title: string) {
+  const normalized = normalizeText(title);
+
+  if (normalized.includes("garaje")) return "garaje";
+  if (normalized.includes("lonja")) return "lonja";
+  if (normalized.includes("local")) return "local";
+  if (normalized.includes("oficina")) return "oficina";
+  if (normalized.includes("pabellon")) return "pabellon";
+  if (normalized.includes("chalet")) return "chalet";
+  if (normalized.includes("casa")) return "casa";
+  if (normalized.includes("atico")) return "atico";
+  if (normalized.includes("duplex")) return "duplex";
+  if (normalized.includes("apartamento")) return "apartamento";
+  if (normalized.includes("piso") || normalized.includes("vivienda")) return "piso";
+
+  return "otro";
 }
 
 export async function upsertListing(
@@ -107,6 +205,7 @@ export async function upsertListing(
       status: listing.status ?? "ACTIVE",
       isOpportunity: listing.skipScoring ? false : score >= 75,
       score,
+      missingChecks: 0,
       lastSeenAt: now,
       lastCheckedAt: now,
     },
@@ -127,6 +226,7 @@ export async function upsertListing(
       status: listing.status ?? "ACTIVE",
       isOpportunity: listing.skipScoring ? false : score >= 75,
       score,
+      missingChecks: 0,
       firstSeenAt: now,
       lastSeenAt: now,
       lastCheckedAt: now,
@@ -138,4 +238,54 @@ export async function upsertListing(
     id: saved.id,
     created: !existing,
   };
+}
+
+export async function markMissingListingsUnavailable(
+  source: string,
+  seenExternalIds: string[],
+  missingThreshold = 3,
+) {
+  if (seenExternalIds.length === 0) {
+    return 0;
+  }
+
+  await prisma.listing.updateMany({
+    where: {
+      source,
+      status: "ACTIVE",
+      externalId: { notIn: seenExternalIds },
+    },
+    data: {
+      missingChecks: { increment: 1 },
+      lastCheckedAt: new Date(),
+    },
+  });
+
+  const result = await prisma.listing.updateMany({
+    where: {
+      source,
+      status: "ACTIVE",
+      missingChecks: { gte: missingThreshold },
+    },
+    data: {
+      status: "UNAVAILABLE",
+      lastCheckedAt: new Date(),
+    },
+  });
+
+  return result.count;
+}
+
+export async function listingExists(source: string, externalId: string) {
+  const listing = await prisma.listing.findUnique({
+    where: {
+      source_externalId: {
+        source,
+        externalId,
+      },
+    },
+    select: { id: true },
+  });
+
+  return Boolean(listing);
 }

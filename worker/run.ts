@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { notifyNewListings } from "@/lib/notifications";
 import { scanLocalRealEstateSources } from "@/worker/sources/local-real-estate";
 
 export async function runScan() {
@@ -11,6 +12,7 @@ export async function runScan() {
   try {
     console.log("Consultando inmobiliarias locales.");
     const result = await scanLocalRealEstateSources();
+    const notifiedCount = await notifyNewListings(result.createdListingIds);
 
     await prisma.scanRun.update({
       where: { id: run.id },
@@ -20,11 +22,12 @@ export async function runScan() {
         foundCount: result.foundCount,
         createdCount: result.createdCount,
         updatedCount: result.updatedCount,
+        unavailableCount: result.unavailableCount,
       },
     });
 
     console.log(
-      `Scan de inmobiliarias locales completado. Encontrados: ${result.foundCount}. Creados: ${result.createdCount}. Actualizados: ${result.updatedCount}. Omitidos: ${result.skippedCount}. Errores: ${result.errorCount}.`,
+      `Scan de inmobiliarias locales completado. Encontrados: ${result.foundCount}. Creados: ${result.createdCount}. Actualizados: ${result.updatedCount}. No disponibles: ${result.unavailableCount}. Notificados: ${notifiedCount}. Omitidos: ${result.skippedCount}. Errores: ${result.errorCount}.`,
     );
 
     return result;

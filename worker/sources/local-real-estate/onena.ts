@@ -33,7 +33,7 @@ export function parseOnenaListings(html: string, config: Pick<ActiveSearchConfig
     const imageUrl = card.find("img").first().attr("data-src") ?? card.find("img").first().attr("src");
     const zone = findConfiguredZone(`${title} ${location}`, config);
 
-    if (!title || !zone) {
+    if (!title) {
       return;
     }
 
@@ -45,8 +45,8 @@ export function parseOnenaListings(html: string, config: Pick<ActiveSearchConfig
       description: [title, location].filter(Boolean).join(" - "),
       imageUrl: imageUrl ? new URL(imageUrl, ONENA_URL).toString() : undefined,
       propertyType: inferPropertyType(title),
-      zoneSlug: zone.slug,
-      zoneName: zone.name,
+      zoneSlug: zone?.slug ?? "sin-zona",
+      zoneName: zone?.name ?? "Sin zona detectada",
       price: parseInteger(priceText),
       area: parseArea(areaText),
       rooms: parseRooms(`${title} ${card.text()}`),

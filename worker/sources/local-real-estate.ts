@@ -1,6 +1,8 @@
-import { upsertListing } from "@/lib/listings";
+import { listingExists, markMissingListingsUnavailable, upsertListing } from "@/lib/listings";
 import { getActiveSearchConfig, shouldKeepListing } from "@/lib/search-config";
-import { fetchLacasaListings } from "./local-real-estate/lacasa";
+import { fetchCasalistListings } from "./local-real-estate/casalist";
+import { fetchElkanoListings } from "./local-real-estate/elkano";
+import { enrichLacasaListing, fetchLacasaListings } from "./local-real-estate/lacasa";
 import { fetchOnenaListings } from "./local-real-estate/onena";
 
 export type LocalRealEstateScanResult = {
@@ -8,7 +10,9 @@ export type LocalRealEstateScanResult = {
   createdCount: number;
   updatedCount: number;
   skippedCount: number;
+  unavailableCount: number;
   errorCount: number;
+  createdListingIds: string[];
 };
 
 export async function scanLocalRealEstateSources(): Promise<LocalRealEstateScanResult> {
@@ -19,7 +23,9 @@ export async function scanLocalRealEstateSources(): Promise<LocalRealEstateScanR
     createdCount: 0,
     updatedCount: 0,
     skippedCount: 0,
+    unavailableCount: 0,
     errorCount: 0,
+    createdListingIds: [],
   };
 
   if (sources.length === 0) {
@@ -28,30 +34,56 @@ export async function scanLocalRealEstateSources(): Promise<LocalRealEstateScanR
   }
 
   for (const source of sources) {
-    if (source.key !== "onena" && source.key !== "lacasa") {
+    if (source.key !== "onena" && source.key !== "lacasa" && source.key !== "elkano" && source.key !== "casalist") {
       result.skippedCount += 1;
       console.log(`Conector pendiente de implementar: ${source.key}`);
       continue;
     }
 
     try {
-      const listings = source.key === "onena" ? await fetchOnenaListings(config) : await fetchLacasaListings(config);
+      const listings =
+        source.key === "onena"
+          ? await fetchOnenaListings(config)
+          : source.key === "elkano"
+            ? await fetchElkanoListings(config)
+            : source.key === "casalist"
+              ? await fetchCasalistListings(config)
+              : await fetchLacasaListings(config);
+      const seenExternalIds = listings.map((listing) => listing.externalId);
       result.foundCount += listings.length;
 
       for (const listing of listings) {
-        if (!shouldKeepListing(listing, config)) {
+        let listingToSave = listing;
+        const exists = await listingExists(listing.source, listing.externalId);
+
+        if (!exists && source.key === "lacasa") {
+          try {
+            listingToSave = await enrichLacasaListing(listing, config);
+          } catch (error) {
+            console.error(
+              error instanceof Error
+                ? `No se pudo enriquecer ${listing.url}: ${error.message}`
+                : error,
+            );
+          }
+        }
+
+        if (!shouldKeepListing(listingToSave, config)) {
           result.skippedCount += 1;
           continue;
         }
 
-        const saved = await upsertListing(listing);
+        const saved = await upsertListing(listingToSave);
 
         if (saved.created) {
           result.createdCount += 1;
+          result.createdListingIds.push(saved.id);
         } else {
           result.updatedCount += 1;
         }
       }
+
+      result.unavailableCount += await markMissingListingsUnavailable(source.key, seenExternalIds);
     } catch (error) {
       result.errorCount += 1;
       console.error(error instanceof Error ? error.message : error);

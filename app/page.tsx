@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { revalidatePath } from "next/cache";
+import { AutoSubmitFilters } from "@/app/auto-submit-filters";
 import { getPropertyTypeLabel, inferPropertyType } from "@/lib/search-config";
 import { prisma } from "@/lib/prisma";
 
@@ -27,21 +29,19 @@ type ListingRow = {
   pricePerSquare: number | null;
   status: string;
   isOpportunity: boolean;
+  isFavorite: boolean;
   score: number;
   firstSeenAt: Date;
   lastCheckedAt: Date;
+  seenAt: Date | null;
+  dismissedAt: Date | null;
   url: string;
   imageUrl: string | null;
   propertyType: string | null;
 };
 
 type DashboardData = {
-  activeCount: number;
-  opportunityCount: number;
-  unavailableCount: number;
-  latestScan: Date | null;
-  latestScanFinishedAt: Date | null;
-  latestScanOk: boolean | null;
+  totalCount: number;
   latestListingUpdate: Date | null;
   scanIntervalMinutes: number | null;
   listings: ListingRow[];
@@ -77,12 +77,13 @@ async function getDashboardData(
       ...(filters.habitacionesMin
         ? { rooms: { gte: filters.habitacionesMin } }
         : {}),
+      ...(filters.reviewState === "main" ? { dismissedAt: null } : {}),
+      ...(filters.reviewState === "historico"
+        ? { dismissedAt: { not: null } }
+        : {}),
     };
     const [
-      activeCount,
-      opportunityCount,
-      unavailableCount,
-      latestScan,
+      totalCount,
       latestListing,
       settings,
       listings,
@@ -90,24 +91,21 @@ async function getDashboardData(
       zoneRows,
       typeRows,
     ] = await Promise.all([
-      prisma.listing.count({ where: { status: "ACTIVE" } }),
-      prisma.listing.count({ where: { isOpportunity: true } }),
-      prisma.listing.count({ where: { status: "UNAVAILABLE" } }),
-      prisma.scanRun.findFirst({
-        orderBy: { startedAt: "desc" },
-        select: { startedAt: true, finishedAt: true, ok: true },
+      prisma.listing.count(),
+      prisma.listing.findFirst({
+        orderBy: { updatedAt: "desc" },
+        select: { updatedAt: true },
       }),
-        prisma.listing.findFirst({
-          orderBy: { updatedAt: "desc" },
-          select: { updatedAt: true },
-        }),
-        prisma.searchSettings.findUnique({
-          where: { id: "default" },
-          select: { scanIntervalMinutes: true },
-        }),
-        prisma.listing.findMany({
+      prisma.searchSettings.findUnique({
+        where: { id: "default" },
+        select: { scanIntervalMinutes: true },
+      }),
+      prisma.listing.findMany({
         where,
-        orderBy: [{ isOpportunity: "desc" }, { firstSeenAt: "desc" }],
+        orderBy: [
+          { score: "desc" },
+          { firstSeenAt: "desc" },
+        ],
         take: 50,
         select: {
           id: true,
@@ -120,9 +118,12 @@ async function getDashboardData(
           pricePerSquare: true,
           status: true,
           isOpportunity: true,
+          isFavorite: true,
           score: true,
           firstSeenAt: true,
           lastCheckedAt: true,
+          seenAt: true,
+          dismissedAt: true,
           url: true,
           imageUrl: true,
           propertyType: true,
@@ -147,12 +148,7 @@ async function getDashboardData(
     ]);
 
     return {
-      activeCount,
-      opportunityCount,
-      unavailableCount,
-      latestScan: latestScan?.startedAt ?? null,
-      latestScanFinishedAt: latestScan?.finishedAt ?? null,
-      latestScanOk: latestScan?.ok ?? null,
+      totalCount,
       latestListingUpdate: latestListing?.updatedAt ?? null,
       scanIntervalMinutes: settings?.scanIntervalMinutes ?? null,
       listings,
@@ -163,14 +159,11 @@ async function getDashboardData(
         .filter((type): type is string => Boolean(type)),
       dbAvailable: true,
     };
-  } catch {
+  } catch (error) {
+    console.error("No se pudieron cargar los datos del dashboard:", error);
+
     return {
-      activeCount: 0,
-      opportunityCount: 0,
-      unavailableCount: 0,
-      latestScan: null,
-      latestScanFinishedAt: null,
-      latestScanOk: null,
+      totalCount: 0,
       latestListingUpdate: null,
       scanIntervalMinutes: null,
       listings: [],
@@ -182,15 +175,93 @@ async function getDashboardData(
   }
 }
 
+async function toggleListingFavorite(formData: FormData) {
+  "use server";
+
+  const id = String(formData.get("id") ?? "");
+  const nextValue = formData.get("nextValue") === "true";
+
+  if (!id) {
+    return;
+  }
+
+  await prisma.listing.update({
+    where: { id },
+    data: { isFavorite: nextValue },
+  });
+
+  revalidatePath("/");
+}
+
+async function markListingSeen(formData: FormData) {
+  "use server";
+
+  const id = String(formData.get("id") ?? "");
+
+  if (!id) {
+    return;
+  }
+
+  await prisma.listing.update({
+    where: { id },
+    data: { seenAt: new Date() },
+  });
+
+  revalidatePath("/");
+}
+
+async function dismissListing(formData: FormData) {
+  "use server";
+
+  const id = String(formData.get("id") ?? "");
+
+  if (!id) {
+    return;
+  }
+
+  await prisma.listing.update({
+    where: { id },
+    data: {
+      dismissedAt: new Date(),
+      seenAt: new Date(),
+    },
+  });
+
+  revalidatePath("/");
+}
+
+async function restoreListing(formData: FormData) {
+  "use server";
+
+  const id = String(formData.get("id") ?? "");
+
+  if (!id) {
+    return;
+  }
+
+  await prisma.listing.update({
+    where: { id },
+    data: { dismissedAt: null },
+  });
+
+  revalidatePath("/");
+}
+
 function getEffectiveFilters(searchParams: SearchParams) {
   const hasAnyFilter = Object.values(searchParams).some(
     (value) => value !== undefined && value !== "",
   );
+  const defaultStatus =
+    searchParams.vista === "todo"
+      ? undefined
+      : searchParams.vista === "historico"
+        ? undefined
+        : "ACTIVE";
 
   return {
     fuente: searchParams.fuente,
     zona: searchParams.zona,
-    estado: searchParams.estado,
+    estado: searchParams.estado ?? defaultStatus,
     tipo: hasAnyFilter ? searchParams.tipo : "piso",
     precioMax: parseOptionalNumber(
       hasAnyFilter ? searchParams.precioMax : "320000",
@@ -198,6 +269,12 @@ function getEffectiveFilters(searchParams: SearchParams) {
     precioMin: parseOptionalNumber(searchParams.precioMin),
     superficieMin: parseOptionalNumber(searchParams.superficieMin),
     habitacionesMin: parseOptionalNumber(searchParams.habitacionesMin),
+    reviewState:
+      searchParams.vista === "todo"
+        ? undefined
+        : searchParams.vista === "historico"
+          ? "historico"
+          : "main",
   };
 }
 
@@ -245,6 +322,22 @@ function defaultPriceMaxValue(params: SearchParams) {
     : valueOrDefault(params.precioMax, "320000");
 }
 
+function defaultStatusValue(params: SearchParams) {
+  if (params.estado) {
+    return params.estado;
+  }
+
+  if (params.vista === "todo") {
+    return "";
+  }
+
+  return params.vista === "historico" ? "" : "ACTIVE";
+}
+
+function isHistoryView(params: SearchParams) {
+  return params.vista === "historico";
+}
+
 export default async function Home({
   searchParams,
 }: {
@@ -252,43 +345,6 @@ export default async function Home({
 }) {
   const params = await searchParams;
   const data = await getDashboardData(params);
-  const resumen = [
-    {
-      etiqueta: "Activos",
-      valor: String(data.activeCount),
-      detalle: data.dbAvailable ? "Anuncios disponibles" : "DB no disponible",
-    },
-    {
-      etiqueta: "Oportunidades",
-      valor: String(data.opportunityCount),
-      detalle: "Segun scoring actual",
-    },
-    {
-      etiqueta: "No disponibles",
-      valor: String(data.unavailableCount),
-      detalle: "Pendiente de marcar por fuente",
-    },
-    {
-      etiqueta: "Ultima revision",
-      valor: formatDate(data.latestScanFinishedAt ?? data.latestScan),
-      detalle:
-        data.latestScanOk === null
-          ? "Sin ejecuciones"
-          : data.latestScanOk
-            ? "Worker correcto"
-            : "Worker con error",
-    },
-    {
-      etiqueta: "Ultima actualizacion",
-      valor: formatDate(data.latestListingUpdate),
-      detalle: "Cambio mas reciente en anuncios",
-    },
-    {
-      etiqueta: "Periodo",
-      valor: data.scanIntervalMinutes ? `${data.scanIntervalMinutes} min` : "-",
-      detalle: "Configurado para worker periodico",
-    },
-  ];
 
   return (
     <main className="min-h-screen bg-[#f4ede3] text-[#2b2118]">
@@ -320,24 +376,29 @@ export default async function Home({
               </div>
             </div>
           </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-[#eee3d8] bg-[#fffaf4] px-5 py-2 text-xs text-[#887565]">
+            <span>
+              Total encontrados:{" "}
+              <strong className="font-semibold text-[#704626]">
+                {formatNumber(data.totalCount)}
+              </strong>
+            </span>
+            <span>
+              Ultima actualizacion:{" "}
+              <strong className="font-semibold text-[#704626]">
+                {formatDate(data.latestListingUpdate)}
+              </strong>
+            </span>
+            <span>
+              Se actualiza cada{" "}
+              <strong className="font-semibold text-[#704626]">
+                {data.scanIntervalMinutes ? `${data.scanIntervalMinutes} min` : "-"}
+              </strong>
+            </span>
+          </div>
         </header>
 
-        <section className="grid gap-3 py-5 sm:grid-cols-2 xl:grid-cols-6">
-          {resumen.map((item) => (
-            <article
-              key={item.etiqueta}
-              className="rounded-lg border border-[#d8c2aa] bg-[#fffdf9] p-4 shadow-[0_8px_24px_rgba(80,52,31,0.08)]"
-            >
-              <p className="text-sm text-[#887565]">{item.etiqueta}</p>
-              <p className="mt-2 text-3xl font-semibold text-[#2b2118]">
-                {item.valor}
-              </p>
-              <p className="mt-1 text-sm text-[#6f6255]">{item.detalle}</p>
-            </article>
-          ))}
-        </section>
-
-        <section className="mb-4 overflow-hidden rounded-lg border border-[#d8c2aa] bg-[#fffdf9] shadow-sm">
+        <section className="my-4 overflow-hidden rounded-lg border border-[#d8c2aa] bg-[#fffdf9] shadow-sm">
           <div className="border-b border-[#eee3d8] bg-[#fff8ed] px-4 py-3">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -348,15 +409,30 @@ export default async function Home({
                   Vista por defecto: pisos hasta 320.000 EUR.
                 </p>
               </div>
-              <Link
-                href="/?tipo=piso&precioMax=320000"
-                className="rounded-md border border-[#d8c2aa] bg-[#fffdf9] px-3 py-2 text-sm font-semibold text-[#704626] hover:bg-[#efe1d0]"
-              >
-                Restaurar vista base
-              </Link>
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href="/?tipo=piso&precioMax=320000"
+                  className="rounded-md border border-[#d8c2aa] bg-[#fffdf9] px-3 py-2 text-sm font-semibold text-[#704626] hover:bg-[#efe1d0]"
+                >
+                  Restaurar vista base
+                </Link>
+                <Link
+                  href={
+                    isHistoryView(params)
+                      ? "/?tipo=piso&precioMax=320000"
+                      : "/?vista=historico"
+                  }
+                  className="rounded-md border border-[#d8c2aa] bg-[#fffdf9] px-3 py-2 text-sm font-semibold text-[#704626] hover:bg-[#efe1d0]"
+                >
+                  {isHistoryView(params) ? "Ver principal" : "Ver historico"}
+                </Link>
+              </div>
             </div>
           </div>
-          <form action="/" className="grid gap-3 p-4 lg:grid-cols-12">
+          <AutoSubmitFilters>
+            {params.vista ? (
+              <input type="hidden" name="vista" value={params.vista} />
+            ) : null}
             <FilterField label="Tipo" className="lg:col-span-2">
               <select
                 name="tipo"
@@ -418,7 +494,7 @@ export default async function Home({
             <FilterField label="Estado" className="lg:col-span-2">
               <select
                 name="estado"
-                defaultValue={params.estado ?? ""}
+                defaultValue={defaultStatusValue(params)}
                 className="input"
               >
                 <option value="">Todos</option>
@@ -443,18 +519,7 @@ export default async function Home({
                 className="input"
               />
             </FilterField>
-            <div className="flex items-end gap-2 lg:col-span-8">
-              <button className="rounded-md bg-[#7b4e2e] px-4 py-2 text-sm font-semibold text-white hover:bg-[#5e361f]">
-                Aplicar filtros
-              </button>
-              <Link
-                href="/?vista=todo"
-                className="rounded-md border border-[#d8c2aa] bg-[#fff8ed] px-4 py-2 text-sm font-semibold text-[#704626] hover:bg-[#efe1d0]"
-              >
-                Ver todo
-              </Link>
-            </div>
-          </form>
+          </AutoSubmitFilters>
         </section>
 
         <section className="overflow-hidden rounded-lg border border-[#d8c2aa] bg-[#fffdf9] shadow-[0_10px_30px_rgba(80,52,31,0.08)]">
@@ -463,7 +528,7 @@ export default async function Home({
               Resultados
             </h2>
             <span className="text-sm font-medium text-[#6f6255]">
-              {data.listings.length} anuncios visibles
+              {data.listings.length} visibles de {formatNumber(data.totalCount)}
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -471,6 +536,7 @@ export default async function Home({
               <thead className="bg-[#6a4329] text-xs uppercase tracking-normal text-[#fff8ef]">
                 <tr>
                   <th className="px-3 py-3 font-medium">Anuncio</th>
+                  <th className="px-3 py-3 font-medium">Marca</th>
                   <th className="px-3 py-3 font-medium">Tipo</th>
                   <th className="px-3 py-3 font-medium">Zona</th>
                   <th className="px-3 py-3 font-medium">Fuente</th>
@@ -486,7 +552,7 @@ export default async function Home({
               <tbody className="divide-y divide-[#eee3d8]">
                 {data.listings.length === 0 ? (
                   <tr>
-                    <td className="px-4 py-8 text-[#6f6255]" colSpan={11}>
+                    <td className="px-4 py-8 text-[#6f6255]" colSpan={12}>
                       {data.dbAvailable
                         ? "No hay anuncios que coincidan con los filtros."
                         : "No se puede conectar con PostgreSQL."}
@@ -496,7 +562,11 @@ export default async function Home({
                   data.listings.map((anuncio) => (
                     <tr
                       key={anuncio.id}
-                      className="align-top hover:bg-[#fbf6ef]"
+                      className={
+                        anuncio.isFavorite
+                          ? "align-top bg-[#fff3d8] hover:bg-[#ffedc1]"
+                          : "align-top hover:bg-[#fbf6ef]"
+                      }
                     >
                       <td className="max-w-[440px] px-3 py-3">
                         <div className="flex gap-3">
@@ -506,6 +576,7 @@ export default async function Home({
                               <img
                                 src={anuncio.imageUrl}
                                 alt=""
+                                referrerPolicy="no-referrer"
                                 className="h-full w-full object-cover"
                               />
                             ) : null}
@@ -519,12 +590,67 @@ export default async function Home({
                             >
                               {anuncio.title}
                             </a>
+                            {!anuncio.seenAt ? (
+                              <form action={markListingSeen} className="ml-2 inline">
+                                <input type="hidden" name="id" value={anuncio.id} />
+                                <button
+                                  type="submit"
+                                  className="align-baseline rounded-md border border-[#cfa76d] bg-[#fff4da] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-normal text-[#7a4b16] hover:bg-[#ffe8b4]"
+                                  title="Marcar como visto"
+                                >
+                                  Nuevo
+                                </button>
+                              </form>
+                            ) : null}
                             <p className="mt-1 text-xs text-[#887565]">
                               Detectado {formatDate(anuncio.firstSeenAt)} ·
                               Actualizado {formatDate(anuncio.lastCheckedAt)}
                             </p>
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              {anuncio.dismissedAt ? (
+                                <form action={restoreListing}>
+                                  <input type="hidden" name="id" value={anuncio.id} />
+                                  <button
+                                    type="submit"
+                                    className="rounded-md border border-[#d8c2aa] bg-[#fff8ed] px-2 py-1 text-xs font-semibold text-[#704626] hover:bg-[#efe1d0]"
+                                  >
+                                    Restaurar
+                                  </button>
+                                </form>
+                              ) : (
+                                <form action={dismissListing}>
+                                  <input type="hidden" name="id" value={anuncio.id} />
+                                  <button
+                                    type="submit"
+                                    className="rounded-md border border-[#e0cfc0] bg-white px-2 py-1 text-xs font-semibold text-[#8b6d56] hover:bg-[#fbf6ef]"
+                                  >
+                                    Descartar
+                                  </button>
+                                </form>
+                              )}
+                            </div>
                           </div>
                         </div>
+                      </td>
+                      <td className="px-3 py-3">
+                        <form action={toggleListingFavorite}>
+                          <input type="hidden" name="id" value={anuncio.id} />
+                          <input
+                            type="hidden"
+                            name="nextValue"
+                            value={anuncio.isFavorite ? "false" : "true"}
+                          />
+                          <button
+                            type="submit"
+                            className={
+                              anuncio.isFavorite
+                                ? "rounded-md bg-[#8a5a23] px-2 py-1 text-xs font-semibold text-white shadow-sm hover:bg-[#6f431b]"
+                                : "rounded-md border border-[#d8c2aa] bg-[#fff8ed] px-2 py-1 text-xs font-semibold text-[#704626] hover:bg-[#efe1d0]"
+                            }
+                          >
+                            {anuncio.isFavorite ? "Marcado" : "Marcar"}
+                          </button>
+                        </form>
                       </td>
                       <td className="px-3 py-3 text-[#6f6255]">
                         {getPropertyTypeLabel(
@@ -568,7 +694,9 @@ export default async function Home({
                         >
                           {anuncio.isOpportunity
                             ? "Oportunidad"
-                            : anuncio.status}
+                            : anuncio.dismissedAt
+                              ? "Descartado"
+                              : anuncio.status}
                         </span>
                       </td>
                     </tr>

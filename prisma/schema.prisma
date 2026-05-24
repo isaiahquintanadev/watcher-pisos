@@ -41,10 +41,14 @@ model Listing {
   pricePerSquare  Int?
   status          ListingStatus @default(ACTIVE)
   isOpportunity   Boolean       @default(false)
+  isFavorite      Boolean       @default(false)
   score           Int           @default(0)
   firstSeenAt     DateTime      @default(now())
   lastSeenAt      DateTime      @default(now())
   lastCheckedAt   DateTime      @default(now())
+  missingChecks   Int           @default(0)
+  seenAt          DateTime?
+  dismissedAt     DateTime?
   notifiedAt      DateTime?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
@@ -54,6 +58,9 @@ model Listing {
   @@index([source])
   @@index([status])
   @@index([isOpportunity])
+  @@index([isFavorite])
+  @@index([seenAt])
+  @@index([dismissedAt])
   @@index([propertyType])
   @@index([zoneName])
   @@index([firstSeenAt])
@@ -87,6 +94,8 @@ model SearchSettings {
   id               String   @id @default("default")
   allowedTypes     String[] @default([])
   excludedKeywords String[] @default([])
+  notificationEmail String?
+  notificationTypes String[] @default(["piso"])
   maxPrice         Int?
   minArea          Int?
   minRooms         Int?

@@ -89,6 +89,8 @@ export async function ensureDefaultSearchConfig() {
       id: "default",
       allowedTypes: [],
       excludedKeywords: [],
+      notificationEmail: null,
+      notificationTypes: ["piso"],
       maxPrice: null,
       minArea: null,
       minRooms: null,
