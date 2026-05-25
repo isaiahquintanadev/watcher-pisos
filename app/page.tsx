@@ -16,6 +16,7 @@ type SearchParams = {
   superficieMin?: string;
   habitacionesMin?: string;
   vista?: string;
+  pagina?: string;
 };
 
 type ListingRow = {
@@ -26,11 +27,8 @@ type ListingRow = {
   price: number | null;
   area: number | null;
   rooms: number | null;
-  pricePerSquare: number | null;
   status: string;
-  isOpportunity: boolean;
   isFavorite: boolean;
-  score: number;
   firstSeenAt: Date;
   lastCheckedAt: Date;
   seenAt: Date | null;
@@ -38,10 +36,19 @@ type ListingRow = {
   url: string;
   imageUrl: string | null;
   propertyType: string | null;
+  hasElevator: boolean | null;
+  hasTerrace: boolean | null;
+  hasStorageRoom: boolean | null;
+  hasGarage: boolean | null;
+  userNotes: string | null;
 };
 
 type DashboardData = {
   totalCount: number;
+  filteredCount: number;
+  currentPage: number;
+  totalPages: number;
+  pageSize: number;
   latestListingUpdate: Date | null;
   latestScanAt: Date | null;
   latestScanFinishedAt: Date | null;
@@ -53,6 +60,8 @@ type DashboardData = {
   types: string[];
   dbAvailable: boolean;
 };
+
+const LISTINGS_PAGE_SIZE = 20;
 
 async function getDashboardData(
   searchParams: SearchParams,
@@ -85,6 +94,10 @@ async function getDashboardData(
         ? { dismissedAt: { not: null } }
         : {}),
     };
+    const filteredCount = await prisma.listing.count({ where });
+    const totalPages = Math.max(1, Math.ceil(filteredCount / LISTINGS_PAGE_SIZE));
+    const currentPage = Math.min(parsePage(searchParams.pagina), totalPages);
+    const skip = (currentPage - 1) * LISTINGS_PAGE_SIZE;
     const [
       totalCount,
       latestListing,
@@ -118,7 +131,8 @@ async function getDashboardData(
           { score: "desc" },
           { firstSeenAt: "desc" },
         ],
-        take: 50,
+        skip,
+        take: LISTINGS_PAGE_SIZE,
         select: {
           id: true,
           title: true,
@@ -127,11 +141,8 @@ async function getDashboardData(
           price: true,
           area: true,
           rooms: true,
-          pricePerSquare: true,
           status: true,
-          isOpportunity: true,
           isFavorite: true,
-          score: true,
           firstSeenAt: true,
           lastCheckedAt: true,
           seenAt: true,
@@ -139,6 +150,11 @@ async function getDashboardData(
           url: true,
           imageUrl: true,
           propertyType: true,
+          hasElevator: true,
+          hasTerrace: true,
+          hasStorageRoom: true,
+          hasGarage: true,
+          userNotes: true,
         },
       }),
       prisma.listing.findMany({
@@ -161,6 +177,10 @@ async function getDashboardData(
 
     return {
       totalCount,
+      filteredCount,
+      currentPage,
+      totalPages,
+      pageSize: LISTINGS_PAGE_SIZE,
       latestListingUpdate: latestListing?.updatedAt ?? null,
       latestScanAt: latestScanRun?.startedAt ?? null,
       latestScanFinishedAt: latestScanRun?.finishedAt ?? null,
@@ -179,6 +199,10 @@ async function getDashboardData(
 
     return {
       totalCount: 0,
+      filteredCount: 0,
+      currentPage: 1,
+      totalPages: 1,
+      pageSize: LISTINGS_PAGE_SIZE,
       latestListingUpdate: null,
       latestScanAt: null,
       latestScanFinishedAt: null,
@@ -265,9 +289,27 @@ async function restoreListing(formData: FormData) {
   revalidatePath("/");
 }
 
+async function saveListingNotes(formData: FormData) {
+  "use server";
+
+  const id = String(formData.get("id") ?? "");
+  const notes = String(formData.get("notes") ?? "").trim();
+
+  if (!id) {
+    return;
+  }
+
+  await prisma.listing.update({
+    where: { id },
+    data: { userNotes: notes || null },
+  });
+
+  revalidatePath("/");
+}
+
 function getEffectiveFilters(searchParams: SearchParams) {
-  const hasAnyFilter = Object.values(searchParams).some(
-    (value) => value !== undefined && value !== "",
+  const hasAnyFilter = Object.entries(searchParams).some(
+    ([key, value]) => key !== "pagina" && value !== undefined && value !== "",
   );
   const defaultStatus =
     searchParams.vista === "todo"
@@ -305,12 +347,36 @@ function parseOptionalNumber(value?: string) {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+function parsePage(value?: string) {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
 function formatNumber(value: number | null, suffix = "") {
   if (value === null) {
     return "-";
   }
 
   return `${new Intl.NumberFormat("es-ES").format(value)}${suffix}`;
+}
+
+function formatBoolean(value: boolean | null) {
+  if (value === null) {
+    return "-";
+  }
+
+  return value ? "Si" : "No";
+}
+
+function formatPageRange(currentPage: number, pageSize: number, visibleCount: number) {
+  if (visibleCount === 0) {
+    return "0 visibles";
+  }
+
+  const first = (currentPage - 1) * pageSize + 1;
+  const last = first + visibleCount - 1;
+
+  return `${formatNumber(first)}-${formatNumber(last)} visibles`;
 }
 
 function formatDate(value: Date | null) {
@@ -354,6 +420,37 @@ function defaultStatusValue(params: SearchParams) {
 
 function isHistoryView(params: SearchParams) {
   return params.vista === "historico";
+}
+
+function buildPageHref(params: SearchParams, page: number) {
+  const nextParams = new URLSearchParams();
+
+  for (const [key, value] of Object.entries(params)) {
+    if (key === "pagina" || value === undefined || value === "") {
+      continue;
+    }
+
+    nextParams.set(key, value);
+  }
+
+  if (page > 1) {
+    nextParams.set("pagina", String(page));
+  }
+
+  const query = nextParams.toString();
+  return query ? `/?${query}` : "/";
+}
+
+function getPaginationPages(currentPage: number, totalPages: number) {
+  const pages = new Set([1, totalPages]);
+
+  for (let page = currentPage - 2; page <= currentPage + 2; page += 1) {
+    if (page >= 1 && page <= totalPages) {
+      pages.add(page);
+    }
+  }
+
+  return Array.from(pages).sort((a, b) => a - b);
 }
 
 export default async function Home({
@@ -562,25 +659,30 @@ export default async function Home({
               Resultados
             </h2>
             <span className="text-sm font-medium text-[#6f6255]">
-              {data.listings.length} visibles de {formatNumber(data.totalCount)}
+              {formatPageRange(data.currentPage, data.pageSize, data.listings.length)} de{" "}
+              {formatNumber(data.filteredCount)}
+              {data.filteredCount !== data.totalCount
+                ? ` filtrados de ${formatNumber(data.totalCount)}`
+                : ""}
             </span>
           </div>
+          <PaginationControls data={data} params={params} />
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1180px] text-left text-sm">
+            <table className="w-full min-w-[1420px] text-left text-sm">
               <thead className="bg-[#6a4329] text-xs uppercase tracking-normal text-[#fff8ef]">
                 <tr>
                   <th className="px-3 py-3 font-medium">Anuncio</th>
                   <th className="px-3 py-3 font-medium">Marca</th>
                   <th className="px-3 py-3 font-medium">Tipo</th>
                   <th className="px-3 py-3 font-medium">Zona</th>
-                  <th className="px-3 py-3 font-medium">Fuente</th>
                   <th className="px-3 py-3 font-medium">Precio</th>
                   <th className="px-3 py-3 font-medium">M2</th>
                   <th className="px-3 py-3 font-medium">Hab.</th>
-                  <th className="px-3 py-3 font-medium">EUR/m2</th>
-                  <th className="px-3 py-3 font-medium">Score</th>
-                  <th className="px-3 py-3 font-medium">Visto</th>
-                  <th className="px-3 py-3 font-medium">Estado</th>
+                  <th className="px-3 py-3 font-medium">Ascensor</th>
+                  <th className="px-3 py-3 font-medium">Terraza</th>
+                  <th className="px-3 py-3 font-medium">Trastero</th>
+                  <th className="px-3 py-3 font-medium">Garaje</th>
+                  <th className="px-3 py-3 font-medium">Apuntes</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#eee3d8]">
@@ -695,11 +797,6 @@ export default async function Home({
                       <td className="px-3 py-3 text-[#6f6255]">
                         {anuncio.zoneName}
                       </td>
-                      <td className="px-3 py-3">
-                        <span className="rounded-md border border-[#d8c2aa] bg-[#fff8ed] px-2 py-1 text-xs font-medium text-[#7b4e2e]">
-                          {anuncio.source}
-                        </span>
-                      </td>
                       <td className="px-3 py-3 font-semibold text-[#2b2118]">
                         {formatNumber(anuncio.price, " EUR")}
                       </td>
@@ -710,28 +807,33 @@ export default async function Home({
                         {formatNumber(anuncio.rooms)}
                       </td>
                       <td className="px-3 py-3 text-[#6f6255]">
-                        {formatNumber(anuncio.pricePerSquare, " EUR")}
+                        {formatBoolean(anuncio.hasElevator)}
                       </td>
                       <td className="px-3 py-3 text-[#6f6255]">
-                        {anuncio.score}
+                        {formatBoolean(anuncio.hasTerrace)}
                       </td>
                       <td className="px-3 py-3 text-[#6f6255]">
-                        {formatDate(anuncio.lastCheckedAt)}
+                        {formatBoolean(anuncio.hasStorageRoom)}
                       </td>
-                      <td className="px-3 py-3">
-                        <span
-                          className={
-                            anuncio.isOpportunity
-                              ? "rounded-md bg-[#5f7f3f] px-2 py-1 text-xs font-semibold text-white"
-                              : "rounded-md border border-[#d8c2aa] bg-[#fff8ed] px-2 py-1 text-xs font-medium text-[#7b4e2e]"
-                          }
-                        >
-                          {anuncio.isOpportunity
-                            ? "Oportunidad"
-                            : anuncio.dismissedAt
-                              ? "Descartado"
-                              : anuncio.status}
-                        </span>
+                      <td className="px-3 py-3 text-[#6f6255]">
+                        {formatBoolean(anuncio.hasGarage)}
+                      </td>
+                      <td className="w-[260px] px-3 py-3">
+                        <form action={saveListingNotes} className="flex flex-col gap-2">
+                          <input type="hidden" name="id" value={anuncio.id} />
+                          <textarea
+                            name="notes"
+                            defaultValue={anuncio.userNotes ?? ""}
+                            rows={3}
+                            className="min-h-20 w-full resize-y rounded-md border border-[#d8c2aa] bg-white px-2 py-2 text-sm text-[#2b2118] outline-none focus:border-[#7b4e2e]"
+                          />
+                          <button
+                            type="submit"
+                            className="self-start rounded-md border border-[#d8c2aa] bg-[#fff8ed] px-2 py-1 text-xs font-semibold text-[#704626] hover:bg-[#efe1d0]"
+                          >
+                            Guardar
+                          </button>
+                        </form>
                       </td>
                     </tr>
                   ))
@@ -739,9 +841,97 @@ export default async function Home({
               </tbody>
             </table>
           </div>
+          <PaginationControls data={data} params={params} />
         </section>
       </div>
     </main>
+  );
+}
+
+function PaginationControls({
+  data,
+  params,
+}: {
+  data: Pick<
+    DashboardData,
+    "currentPage" | "filteredCount" | "pageSize" | "totalPages"
+  >;
+  params: SearchParams;
+}) {
+  if (data.filteredCount <= data.pageSize) {
+    return null;
+  }
+
+  const pages = getPaginationPages(data.currentPage, data.totalPages);
+
+  return (
+    <nav
+      className="flex flex-col gap-3 border-b border-[#eee3d8] bg-[#fffaf4] px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+      aria-label="Paginacion de anuncios"
+    >
+      <p className="font-medium text-[#6f6255]">
+        Pagina {formatNumber(data.currentPage)} de {formatNumber(data.totalPages)}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <PaginationLink
+          href={buildPageHref(params, Math.max(1, data.currentPage - 1))}
+          disabled={data.currentPage <= 1}
+        >
+          Anterior
+        </PaginationLink>
+        {pages.map((page, index) => {
+          const previousPage = pages[index - 1];
+          const hasGap = previousPage !== undefined && page - previousPage > 1;
+
+          return (
+            <span key={page} className="flex gap-2">
+              {hasGap ? (
+                <span className="px-1 py-2 text-[#8b6d56]">...</span>
+              ) : null}
+              <PaginationLink
+                href={buildPageHref(params, page)}
+                active={page === data.currentPage}
+              >
+                {page}
+              </PaginationLink>
+            </span>
+          );
+        })}
+        <PaginationLink
+          href={buildPageHref(
+            params,
+            Math.min(data.totalPages, data.currentPage + 1),
+          )}
+          disabled={data.currentPage >= data.totalPages}
+        >
+          Siguiente
+        </PaginationLink>
+      </div>
+    </nav>
+  );
+}
+
+function PaginationLink({
+  href,
+  active = false,
+  disabled = false,
+  children,
+}: {
+  href: string;
+  active?: boolean;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  const className = active
+    ? "rounded-md bg-[#7b4e2e] px-3 py-2 font-semibold text-white"
+    : disabled
+      ? "pointer-events-none rounded-md border border-[#e5d8ca] bg-[#f5eee6] px-3 py-2 font-semibold text-[#b7a697]"
+      : "rounded-md border border-[#d8c2aa] bg-[#fffdf9] px-3 py-2 font-semibold text-[#704626] hover:bg-[#efe1d0]";
+
+  return (
+    <Link href={href} aria-current={active ? "page" : undefined} className={className}>
+      {children}
+    </Link>
   );
 }
 

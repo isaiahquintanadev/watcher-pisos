@@ -39,6 +39,11 @@ model Listing {
   area            Int?
   rooms           Int?
   pricePerSquare  Int?
+  hasElevator     Boolean?
+  hasTerrace      Boolean?
+  hasStorageRoom  Boolean?
+  hasGarage       Boolean?
+  userNotes       String?
   status          ListingStatus @default(ACTIVE)
   isOpportunity   Boolean       @default(false)
   isFavorite      Boolean       @default(false)

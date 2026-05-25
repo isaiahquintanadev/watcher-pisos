@@ -1,0 +1,5 @@
+ALTER TABLE "Listing" ADD COLUMN "hasElevator" BOOLEAN;
+ALTER TABLE "Listing" ADD COLUMN "hasTerrace" BOOLEAN;
+ALTER TABLE "Listing" ADD COLUMN "hasStorageRoom" BOOLEAN;
+ALTER TABLE "Listing" ADD COLUMN "hasGarage" BOOLEAN;
+ALTER TABLE "Listing" ADD COLUMN "userNotes" TEXT;

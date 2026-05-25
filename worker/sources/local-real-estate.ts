@@ -1,9 +1,15 @@
 import { listingExists, markMissingListingsUnavailable, upsertListing } from "@/lib/listings";
 import { getActiveSearchConfig, shouldKeepListing } from "@/lib/search-config";
+import { fetchAnkarListings } from "./local-real-estate/ankar";
 import { fetchCasalistListings } from "./local-real-estate/casalist";
+import { fetchChomonListings } from "./local-real-estate/chomon";
 import { fetchElkanoListings } from "./local-real-estate/elkano";
+import { fetchGaleaListings } from "./local-real-estate/galea";
+import { fetchInmoHappyListings } from "./local-real-estate/inmohappy";
+import { fetchIrizarListings } from "./local-real-estate/irizar";
 import { enrichLacasaListing, fetchLacasaListings } from "./local-real-estate/lacasa";
 import { fetchOnenaListings } from "./local-real-estate/onena";
+import { fetchPisosLeioaListings } from "./local-real-estate/pisos-leioa";
 
 export type LocalRealEstateScanResult = {
   foundCount: number;
@@ -59,7 +65,7 @@ export async function scanLocalRealEstateSources(): Promise<LocalRealEstateScanR
 
     result.sourceStats.push(sourceStats);
 
-    if (source.key !== "onena" && source.key !== "lacasa" && source.key !== "elkano" && source.key !== "casalist") {
+    if (!isImplementedSource(source.key)) {
       result.skippedCount += 1;
       sourceStats.skippedCount += 1;
       console.log(`Conector pendiente de implementar: ${source.key}`);
@@ -70,11 +76,7 @@ export async function scanLocalRealEstateSources(): Promise<LocalRealEstateScanR
       const listings =
         source.key === "onena"
           ? await fetchOnenaListings(config)
-          : source.key === "elkano"
-            ? await fetchElkanoListings(config)
-            : source.key === "casalist"
-              ? await fetchCasalistListings(config)
-              : await fetchLacasaListings(config);
+          : await fetchListingsForSource(source.key, config);
       const seenExternalIds = listings.map((listing) => listing.externalId);
       result.foundCount += listings.length;
       sourceStats.foundCount += listings.length;
@@ -124,4 +126,32 @@ export async function scanLocalRealEstateSources(): Promise<LocalRealEstateScanR
   }
 
   return result;
+}
+
+function isImplementedSource(sourceKey: string) {
+  return [
+    "ankar",
+    "casalist",
+    "chomon",
+    "elkano",
+    "galea",
+    "inmohappy",
+    "irizar",
+    "lacasa",
+    "onena",
+    "pisosleioa",
+  ].includes(sourceKey);
+}
+
+function fetchListingsForSource(sourceKey: string, config: Awaited<ReturnType<typeof getActiveSearchConfig>>) {
+  if (sourceKey === "ankar") return fetchAnkarListings(config);
+  if (sourceKey === "casalist") return fetchCasalistListings(config);
+  if (sourceKey === "chomon") return fetchChomonListings(config);
+  if (sourceKey === "elkano") return fetchElkanoListings(config);
+  if (sourceKey === "galea") return fetchGaleaListings(config);
+  if (sourceKey === "inmohappy") return fetchInmoHappyListings(config);
+  if (sourceKey === "irizar") return fetchIrizarListings(config);
+  if (sourceKey === "pisosleioa") return fetchPisosLeioaListings(config);
+
+  return fetchLacasaListings(config);
 }

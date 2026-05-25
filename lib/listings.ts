@@ -14,6 +14,10 @@ export type NormalizedListing = {
   price?: number;
   area?: number;
   rooms?: number;
+  hasElevator?: boolean;
+  hasTerrace?: boolean;
+  hasStorageRoom?: boolean;
+  hasGarage?: boolean;
   status?: ListingStatus;
   skipScoring?: boolean;
 };
@@ -127,6 +131,37 @@ export function calculateScore(listing: NormalizedListing) {
   return Math.max(0, Math.min(maxScore, score));
 }
 
+function inferListingFeatures(listing: NormalizedListing) {
+  const text = normalizeText(`${listing.title} ${listing.description ?? ""} ${listing.url}`);
+
+  return {
+    hasElevator:
+      listing.hasElevator ??
+      inferBooleanFeature(text, ["ascensor", "elevador"], ["sin ascensor", "no tiene ascensor", "no dispone de ascensor"]),
+    hasTerrace:
+      listing.hasTerrace ??
+      inferBooleanFeature(text, ["terraza", "balcon", "balcones"], []),
+    hasStorageRoom:
+      listing.hasStorageRoom ??
+      inferBooleanFeature(text, ["trastero", "camarote", "despensa"], []),
+    hasGarage:
+      listing.hasGarage ??
+      inferBooleanFeature(text, ["garaje", "garaje incluido", "parcela de garaje"], ["sin garaje"]),
+  };
+}
+
+function inferBooleanFeature(text: string, positiveKeywords: string[], negativeKeywords: string[]) {
+  if (hasAny(text, negativeKeywords)) {
+    return false;
+  }
+
+  if (hasAny(text, positiveKeywords)) {
+    return true;
+  }
+
+  return undefined;
+}
+
 function hasAny(text: string, keywords: string[]) {
   return keywords.some((keyword) => text.includes(normalizeText(keyword)));
 }
@@ -182,6 +217,7 @@ export async function upsertListing(
   });
   const score = listing.skipScoring ? 0 : calculateScore(listing);
   const pricePerSquare = calculatePricePerSquare(listing.price, listing.area);
+  const features = inferListingFeatures(listing);
 
   const saved = await prisma.listing.upsert({
     where: {
@@ -202,6 +238,10 @@ export async function upsertListing(
       area: listing.area,
       rooms: listing.rooms,
       pricePerSquare,
+      hasElevator: features.hasElevator,
+      hasTerrace: features.hasTerrace,
+      hasStorageRoom: features.hasStorageRoom,
+      hasGarage: features.hasGarage,
       status: listing.status ?? "ACTIVE",
       isOpportunity: listing.skipScoring ? false : score >= 75,
       score,
@@ -223,6 +263,10 @@ export async function upsertListing(
       area: listing.area,
       rooms: listing.rooms,
       pricePerSquare,
+      hasElevator: features.hasElevator,
+      hasTerrace: features.hasTerrace,
+      hasStorageRoom: features.hasStorageRoom,
+      hasGarage: features.hasGarage,
       status: listing.status ?? "ACTIVE",
       isOpportunity: listing.skipScoring ? false : score >= 75,
       score,
