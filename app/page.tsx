@@ -43,6 +43,9 @@ type ListingRow = {
 type DashboardData = {
   totalCount: number;
   latestListingUpdate: Date | null;
+  latestScanAt: Date | null;
+  latestScanFinishedAt: Date | null;
+  latestScanOk: boolean | null;
   scanIntervalMinutes: number | null;
   listings: ListingRow[];
   sources: string[];
@@ -85,6 +88,7 @@ async function getDashboardData(
     const [
       totalCount,
       latestListing,
+      latestScanRun,
       settings,
       listings,
       sourceRows,
@@ -95,6 +99,14 @@ async function getDashboardData(
       prisma.listing.findFirst({
         orderBy: { updatedAt: "desc" },
         select: { updatedAt: true },
+      }),
+      prisma.scanRun.findFirst({
+        orderBy: { startedAt: "desc" },
+        select: {
+          startedAt: true,
+          finishedAt: true,
+          ok: true,
+        },
       }),
       prisma.searchSettings.findUnique({
         where: { id: "default" },
@@ -150,6 +162,9 @@ async function getDashboardData(
     return {
       totalCount,
       latestListingUpdate: latestListing?.updatedAt ?? null,
+      latestScanAt: latestScanRun?.startedAt ?? null,
+      latestScanFinishedAt: latestScanRun?.finishedAt ?? null,
+      latestScanOk: latestScanRun?.ok ?? null,
       scanIntervalMinutes: settings?.scanIntervalMinutes ?? null,
       listings,
       sources: sourceRows.map((row) => row.source),
@@ -165,6 +180,9 @@ async function getDashboardData(
     return {
       totalCount: 0,
       latestListingUpdate: null,
+      latestScanAt: null,
+      latestScanFinishedAt: null,
+      latestScanOk: null,
       scanIntervalMinutes: null,
       listings: [],
       sources: [],
@@ -384,7 +402,23 @@ export default async function Home({
               </strong>
             </span>
             <span>
-              Ultima actualizacion:{" "}
+              Ultimo scan:{" "}
+              <strong className="font-semibold text-[#704626]">
+                {formatDate(data.latestScanFinishedAt ?? data.latestScanAt)}
+              </strong>
+              {data.latestScanAt && !data.latestScanFinishedAt ? (
+                <strong className="ml-1 font-semibold text-[#9a611e]">
+                  en curso
+                </strong>
+              ) : null}
+              {data.latestScanOk === false && data.latestScanFinishedAt ? (
+                <strong className="ml-1 font-semibold text-[#9a2f1e]">
+                  con error
+                </strong>
+              ) : null}
+            </span>
+            <span>
+              Ultimo cambio:{" "}
               <strong className="font-semibold text-[#704626]">
                 {formatDate(data.latestListingUpdate)}
               </strong>

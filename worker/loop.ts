@@ -9,6 +9,8 @@ async function main() {
   console.log("Worker periodico iniciado.");
 
   while (true) {
+    const startedAt = new Date();
+
     try {
       await runScan();
     } catch (error) {
@@ -16,9 +18,8 @@ async function main() {
     }
 
     const intervalMinutes = await getScanIntervalMinutes();
-    const intervalMs = intervalMinutes * 60 * 1000;
     console.log(`Proxima revision en ${intervalMinutes} minuto(s).`);
-    await sleep(intervalMs);
+    await waitUntilNextScan(startedAt);
   }
 }
 
@@ -33,6 +34,21 @@ async function getScanIntervalMinutes() {
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitUntilNextScan(previousRunStartedAt: Date) {
+  while (true) {
+    const intervalMinutes = await getScanIntervalMinutes();
+    const nextRunAt =
+      previousRunStartedAt.getTime() + intervalMinutes * 60 * 1000;
+    const remainingMs = nextRunAt - Date.now();
+
+    if (remainingMs <= 0) {
+      return;
+    }
+
+    await sleep(Math.min(remainingMs, 15_000));
+  }
 }
 
 main().catch(async (error) => {

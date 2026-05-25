@@ -23,6 +23,7 @@ export async function runScan() {
         createdCount: result.createdCount,
         updatedCount: result.updatedCount,
         unavailableCount: result.unavailableCount,
+        sourceStats: result.sourceStats,
       },
     });
 

@@ -15,16 +15,64 @@ const PROPERTY_TYPE_OPTIONS = [
   "piso",
 ];
 
+type SourceScanStats = {
+  source: string;
+  foundCount: number;
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  unavailableCount: number;
+  errorCount: number;
+  errorMessage?: string;
+};
+
 async function getConfigData() {
   await ensureDefaultSearchConfig();
 
-  const [sources, zones, settings] = await Promise.all([
+  const [sources, zones, settings, listingCounts, latestScanRun] = await Promise.all([
     prisma.watchSource.findMany({ orderBy: { key: "asc" } }),
     prisma.watchZone.findMany({ orderBy: [{ priority: "desc" }, { name: "asc" }] }),
     prisma.searchSettings.findUniqueOrThrow({ where: { id: "default" } }),
+    prisma.listing.groupBy({
+      by: ["source", "status"],
+      _count: { _all: true },
+    }),
+    prisma.scanRun.findFirst({
+      orderBy: { startedAt: "desc" },
+      select: {
+        startedAt: true,
+        finishedAt: true,
+        ok: true,
+        sourceStats: true,
+      },
+    }),
   ]);
+  const lastScanStats = parseSourceScanStats(latestScanRun?.sourceStats);
+  const statsBySource = new Map(
+    sources.map((source) => {
+      const counts = listingCounts.filter((row) => row.source === source.key);
+      const totalListings = counts.reduce((sum, row) => sum + row._count._all, 0);
+      const activeListings = counts
+        .filter((row) => row.status === "ACTIVE")
+        .reduce((sum, row) => sum + row._count._all, 0);
+      const unavailableListings = counts
+        .filter((row) => row.status === "UNAVAILABLE")
+        .reduce((sum, row) => sum + row._count._all, 0);
+      const latest = lastScanStats.find((stats) => stats.source === source.key);
 
-  return { sources, zones, settings };
+      return [
+        source.key,
+        {
+          totalListings,
+          activeListings,
+          unavailableListings,
+          latest,
+        },
+      ];
+    }),
+  );
+
+  return { sources, zones, settings, latestScanRun, statsBySource };
 }
 
 export default async function ConfiguracionPage() {
@@ -65,6 +113,18 @@ export default async function ConfiguracionPage() {
               />
               <p className="mt-1 text-xs font-normal text-[#887565]">
                 Se avisara solo cuando entren anuncios nuevos que coincidan con los tipos seleccionados.
+              </p>
+            </Field>
+            <Field label="Revisar cada">
+              <input
+                name="scanIntervalMinutes"
+                type="number"
+                min="3"
+                defaultValue={data.settings.scanIntervalMinutes}
+                className="input"
+              />
+              <p className="mt-1 text-xs font-normal text-[#887565]">
+                Minutos entre lecturas del worker. Para produccion rapida: 3-5.
               </p>
             </Field>
             <fieldset className="block text-sm font-semibold text-[#6f6255]">
@@ -112,6 +172,7 @@ export default async function ConfiguracionPage() {
                   className="input"
                 />
                 <SubmitButton>Guardar</SubmitButton>
+                <SourceStats stats={data.statsBySource.get(source.key)} />
               </form>
             ))}
           </div>
@@ -154,6 +215,53 @@ function SubmitButton({ children }: { children: React.ReactNode }) {
   );
 }
 
+function SourceStats({
+  stats,
+}: {
+  stats:
+    | {
+        totalListings: number;
+        activeListings: number;
+        unavailableListings: number;
+        latest?: SourceScanStats;
+      }
+    | undefined;
+}) {
+  const latest = stats?.latest;
+
+  return (
+    <div className="grid gap-2 border-t border-[#eee3d8] pt-3 text-xs text-[#6f6255] md:col-span-4 md:grid-cols-6">
+      <Stat label="Guardados" value={stats?.totalListings ?? 0} />
+      <Stat label="Activos" value={stats?.activeListings ?? 0} />
+      <Stat label="No disponibles" value={stats?.unavailableListings ?? 0} />
+      <Stat label="Encontrados ult." value={latest?.foundCount ?? "-"} />
+      <Stat label="Omitidos ult." value={latest?.skippedCount ?? "-"} />
+      <Stat
+        label="Errores ult."
+        value={latest?.errorCount ?? "-"}
+        title={latest?.errorMessage}
+      />
+    </div>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  title,
+}: {
+  label: string;
+  value: number | string;
+  title?: string;
+}) {
+  return (
+    <div title={title} className="rounded-md bg-[#fffdf9] px-2 py-2">
+      <div className="font-semibold text-[#887565]">{label}</div>
+      <div className="mt-1 text-base font-semibold text-[#704626]">{value}</div>
+    </div>
+  );
+}
+
 function TypeCheckbox({
   label,
   name,
@@ -185,12 +293,17 @@ async function updateSettings(formData: FormData) {
   "use server";
 
   const notificationEmail = String(formData.get("notificationEmail") ?? "").trim();
+  const scanIntervalMinutes = Math.max(
+    3,
+    parseOptionalInt(formData.get("scanIntervalMinutes")) ?? 5,
+  );
 
   await prisma.searchSettings.update({
     where: { id: "default" },
     data: {
       notificationEmail: notificationEmail || null,
       notificationTypes: formData.getAll("notificationTypes").map(String),
+      scanIntervalMinutes,
     },
   });
 
@@ -290,4 +403,30 @@ function normalizeForSlug(value: string) {
 function parseOptionalInt(value: FormDataEntryValue | null) {
   const parsed = Number.parseInt(String(value ?? "").trim(), 10);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parseSourceScanStats(value: unknown): SourceScanStats[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.filter(isSourceScanStats);
+}
+
+function isSourceScanStats(value: unknown): value is SourceScanStats {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const stats = value as Record<string, unknown>;
+
+  return (
+    typeof stats.source === "string" &&
+    typeof stats.foundCount === "number" &&
+    typeof stats.createdCount === "number" &&
+    typeof stats.updatedCount === "number" &&
+    typeof stats.skippedCount === "number" &&
+    typeof stats.unavailableCount === "number" &&
+    typeof stats.errorCount === "number"
+  );
 }

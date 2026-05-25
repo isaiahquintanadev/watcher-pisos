@@ -114,5 +114,6 @@ model ScanRun {
   createdCount    Int      @default(0)
   updatedCount    Int      @default(0)
   unavailableCount Int     @default(0)
+  sourceStats     Json?
   errorMessage    String?
 }

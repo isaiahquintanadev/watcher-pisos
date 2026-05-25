@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { fetchHtmlWithTimeout } from "@/lib/fetch-html";
 import type { NormalizedListing } from "@/lib/listings";
 import type { ActiveSearchConfig } from "@/lib/search-config";
 import { findConfiguredZone, inferPropertyType } from "@/lib/search-config";
@@ -59,19 +60,15 @@ export function parseOnenaListings(html: string, config: Pick<ActiveSearchConfig
 }
 
 async function fetchHtml(url: string) {
-  const response = await fetch(url, {
+  return fetchHtmlWithTimeout(url, {
     headers: {
       Accept: "text/html,application/xhtml+xml",
       "Accept-Language": "es-ES,es;q=0.9",
       "User-Agent": "watcher-pisos/0.1 (+https://isaiahhub.com)",
     },
+  }).catch((error) => {
+    throw new Error(`Onena: ${error instanceof Error ? error.message : String(error)}`);
   });
-
-  if (!response.ok) {
-    throw new Error(`Onena respondio ${response.status} en ${url}`);
-  }
-
-  return response.text();
 }
 
 function getOnenaExternalId(url: string) {
