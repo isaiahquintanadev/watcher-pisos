@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowDownRight, ArrowUpRight, BedDouble, Bookmark, Check, ChevronRight, EyeOff, MapPin, RotateCcw, Ruler, X } from "lucide-react";
 import { setPersonal, undoPersonal } from "@/app/actions";
 import { detectedAgo, madridDate, money, number, publicUrl } from "@/lib/format";
+import type { FeedView } from "@/lib/catalog";
 import { ListingImage } from "./listing-image";
 
 type Change = { kind: string; occurredAt: Date; oldPrice: number | null; newPrice: number | null };
@@ -13,13 +14,13 @@ type Personal = { seenAt: Date | null; savedAt: Date | null; dismissedAt: Date |
 export type Card = {
   id: string; title: string; zoneName: string; source: string; firstSeenAt: Date;
   url: string; imageUrl: string | null; price: number | null; area: number | null;
-  rooms: number | null; status: string; personal: Personal[]; events: Change[];
+  rooms: number | null; unavailableSince: Date | null; personal: Personal[]; events: Change[];
 };
 type Operation = Parameters<typeof setPersonal>[1];
 type Undo = { operation: Operation; changes: Awaited<ReturnType<typeof setPersonal>> };
 
 export function ListingCards({ cards, names, view, now }: {
-  cards: Card[]; names: Record<string, string>; view: "new" | "saved" | "history"; now: Date;
+  cards: Card[]; names: Record<string, string>; view: FeedView; now: Date;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<string[] | null>(null);
@@ -60,11 +61,11 @@ export function ListingCards({ cards, names, view, now }: {
             </Link>
             {selected && <label className="select-card"><input type="checkbox" aria-label={`Seleccionar ${card.title}`} checked={ids.includes(card.id)}
               onChange={(event) => setSelected(event.target.checked ? [...ids, card.id] : ids.filter((id) => id !== card.id))} /></label>}
-            <button type="button" className="save-card" disabled={busy} aria-pressed={Boolean(personal?.savedAt)}
+            {view !== "unavailable" && <button type="button" className="save-card" disabled={busy} aria-pressed={Boolean(personal?.savedAt)}
               aria-label={personal?.savedAt ? `Quitar de guardados: ${card.title}` : `Guardar: ${card.title}`}
               onClick={() => change("saved", [card.id], !personal?.savedAt, personal?.savedAt ? "Anuncio quitado de guardados" : "Anuncio guardado")}>
               <Bookmark size={20} aria-hidden fill={personal?.savedAt ? "currentColor" : "none"} />
-            </button>
+            </button>}
           </div>
           <div className="card-content">
             <div className="card-meta"><span><MapPin size={14} aria-hidden />{card.zoneName}</span><time dateTime={card.firstSeenAt.toISOString()} title={madridDate.format(card.firstSeenAt)}>{detectedAgo(card.firstSeenAt, now)}</time></div>
@@ -80,19 +81,19 @@ export function ListingCards({ cards, names, view, now }: {
             <div className="features">
               {card.area !== null && <span><Ruler size={16} aria-hidden />{number.format(card.area)} m²</span>}
               {card.rooms !== null && <span><BedDouble size={16} aria-hidden />{number.format(card.rooms)} hab.</span>}
-              {card.status !== "ACTIVE" && <span className="badge">No disponible</span>}
-              {personal?.dismissedAt && <span className="badge">Descartado</span>}
-              {!personal?.dismissedAt && personal?.seenAt && <span className="badge">Visto</span>}
+              {card.unavailableSince && <span className="badge">No disponible desde <time dateTime={card.unavailableSince.toISOString()}>{madridDate.format(card.unavailableSince)}</time></span>}
+              {view !== "unavailable" && personal?.dismissedAt && <span className="badge">Descartado</span>}
+              {view !== "unavailable" && !personal?.dismissedAt && personal?.seenAt && <span className="badge">Visto</span>}
             </div>
             {view === "saved" && personal?.notes && <p className="note-preview">{personal.notes}</p>}
           </div>
           <div className="card-actions">
-            {original ? <a href={original} rel="noreferrer" target="_blank" className="button original">Abrir original <ArrowUpRight size={16} aria-hidden /></a> : <Link className="button original" href={`/anuncios/${card.id}`}>Ver ficha <ChevronRight size={16} aria-hidden /></Link>}
-            {personal?.dismissedAt ?
+            {original && view !== "unavailable" ? <a href={original} rel="noreferrer" target="_blank" className="button original">Abrir original <ArrowUpRight size={16} aria-hidden /></a> : <Link className="button original" href={`/anuncios/${card.id}`}>Ver ficha <ChevronRight size={16} aria-hidden /></Link>}
+            {view !== "unavailable" && (personal?.dismissedAt ?
               <button className="button subtle" disabled={busy} onClick={() => change("dismissed", [card.id], false, "Anuncio recuperado")}><RotateCcw size={16} aria-hidden /> Recuperar</button> :
               <button className="button subtle" disabled={busy} onClick={() => change("seen", [card.id], !personal?.seenAt, personal?.seenAt ? "Anuncio marcado como pendiente" : "Anuncio marcado como visto")}>
                 {personal?.seenAt ? <EyeOff size={16} aria-hidden /> : <Check size={17} aria-hidden />} {personal?.seenAt ? "Pendiente" : "Marcar visto"}
-              </button>}
+              </button>)}
           </div>
         </li>;
       })}

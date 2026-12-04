@@ -63,7 +63,7 @@ export async function runAgency(source: WatchSource) {
     const eventIds: string[] = [];
     let createdCount = 0;
     for (const listing of listings) {
-      const result = await upsertListing(listing, db);
+      const result = await upsertListing(listing, db, trusted ? done : undefined);
       if (result.created) createdCount += 1;
       if (!result.created || !listing.suppressDetectedNotification) eventIds.push(...result.eventIds);
     }
@@ -75,7 +75,7 @@ export async function runAgency(source: WatchSource) {
       });
     }
     const removed = trusted && foundCount > 0 && source.baselineReady && tracksAbsence.has(source.key)
-      ? await markMissingListingsUnavailable(source.key, listings.map((listing) => listing.externalId), config.zones.map((zone) => zone.slug), db)
+      ? await markMissingListingsUnavailable(source.key, listings.map((listing) => listing.externalId), config.zones.map((zone) => zone.slug), db, done)
       : [];
     eventIds.push(...removed.map((event) => event.id));
     if (source.baselineReady) await enqueueAgencyEvents(db, run.id, eventIds);

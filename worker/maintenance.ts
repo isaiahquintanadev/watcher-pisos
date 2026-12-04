@@ -8,6 +8,27 @@ const day = 86_400_000;
 export async function maintainData(now = new Date()) {
   const cutoff = (days: number) => new Date(+now - days * day);
   await prisma.$transaction([
+    prisma.$executeRaw`
+      WITH eligible AS MATERIALIZED (
+        SELECT listing.id FROM "Listing" listing
+        JOIN "WatchSource" source ON source.key = listing.source
+        WHERE listing.status = 'UNAVAILABLE' AND listing."unavailableSince" <= ${cutoff(90)}
+          AND listing."absenceCheckedAt" >= listing."unavailableSince" + INTERVAL '90 days'
+          AND listing."absenceCheckedAt" = source."lastSuccessAt"
+          AND source."isActive" AND source."lastResult" IN ('NEW_LISTINGS', 'NO_NEWS')
+          AND NOT EXISTS (
+            SELECT 1 FROM "ScanRun" run WHERE run.source = source.key AND run."finishedAt" IS NULL
+          )
+        FOR UPDATE OF listing SKIP LOCKED
+      ), expired_events AS (
+        SELECT event.id FROM "ListingEvent" event JOIN eligible ON event."listingId" = eligible.id
+      ), detach_events AS (
+        UPDATE "NotificationJob" job
+        SET "eventIds" = ARRAY(SELECT unnest(job."eventIds") EXCEPT SELECT id FROM expired_events)
+        WHERE job."eventIds" && ARRAY(SELECT id FROM expired_events)
+      )
+      DELETE FROM "Listing" listing USING eligible WHERE listing.id = eligible.id
+    `,
     prisma.scanRun.deleteMany({ where: { finishedAt: { lt: cutoff(15) }, errorMessage: null } }),
     prisma.scanRun.updateMany({
       where: { finishedAt: { lt: cutoff(15), gte: cutoff(30) }, errorMessage: { not: null }, sourceStats: { not: Prisma.DbNull } },

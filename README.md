@@ -60,7 +60,9 @@ Las preferencias de novedades y avisos se comparten. Los avisos salen de la cola
 
 - Logs Docker hasta 10 MB por archivo y tres archivos por contenedor.
 - Registros de rastreo y notificaciones durante 15 días. Errores durante 30 días.
-- Los anuncios, los apuntes, los guardados y el historial de cambios se conservan. PostgreSQL los compacta con TOAST y autovacuum.
+- Los anuncios activos y sus datos se conservan. Las retiradas confirmadas aparecen en **No disponibles** con la fecha de confirmación. Para retiradas anteriores al registro de eventos se muestra la última comprobación guardada.
+- El mantenimiento elimina una retirada al cabo de 90 días cuando una comprobación completa, realizada desde el vencimiento del plazo, sigue confirmando la ausencia y es el último resultado de la agencia. Los rastreos parciales, los errores de red o TLS y las agencias desactivadas aplazan la eliminación. La purga elimina los apuntes, guardados y eventos del anuncio.
+- Si reaparece la misma referencia antes de la purga, se recupera su ficha con los apuntes, guardados e historial. Vuelve a estar pendiente de revisar y genera un aviso de republicación según las preferencias. Una nueva retirada inicia otros 90 días.
 - Umbral de aviso al 80 % o por debajo de 5 GiB libres. Al 90 % o por debajo de 2 GiB se pausan los rastreos. Se omiten copias si el espacio de trabajo es insuficiente.
 - Hasta tres reinicios controlados por servicio en 24 horas, con 30 minutos de separación. Docker y el túnel arrancan con el sistema.
 - Las alertas agrupan incidencias persistentes sin informes diarios. El apagado o la pérdida de conectividad requieren supervisión externa si se quiere detectar desde fuera.

@@ -1,5 +1,5 @@
 import type { ListingStatus } from "@/generated/prisma/enums";
-import type { ListingEventKind, Prisma } from "@/generated/prisma/client";
+import type { Listing, ListingEventKind, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 
 export type NormalizedListing = {
@@ -199,17 +199,14 @@ function inferListingPropertyType(title: string) {
 export async function upsertListing(
   listing: NormalizedListing,
   db: Prisma.TransactionClient = prisma,
+  trustedCheck?: Date,
 ): Promise<UpsertListingResult> {
   const now = new Date();
-  const existing = await db.listing.findUnique({
-    where: {
-      source_externalId: {
-        source: listing.source,
-        externalId: listing.externalId,
-      },
-    },
-    select: { id: true, price: true, area: true, status: true, description: true },
-  });
+  const [existing] = await db.$queryRaw<Pick<Listing, "id" | "price" | "area" | "status" | "description" | "unavailableSince">[]>`
+    SELECT id, price, area, status, description, "unavailableSince"
+    FROM "Listing" WHERE source = ${listing.source} AND "externalId" = ${listing.externalId}
+    FOR UPDATE
+  `;
   if (existing && listing.cached) {
     await db.listing.update({
       where: { id: existing.id }, data: { lastSeenAt: now, lastCheckedAt: now, missingChecks: 0 },
@@ -230,6 +227,9 @@ export async function upsertListing(
   const score = listing.skipScoring ? 0 : calculateScore(listing);
   const pricePerSquare = calculatePricePerSquare(listing.price ?? existing?.price ?? undefined, listing.area ?? existing?.area ?? undefined);
   const features = inferListingFeatures(listing);
+  const status = listing.status ?? "ACTIVE";
+  const unavailableSince = status === "UNAVAILABLE" ? existing?.unavailableSince ?? trustedCheck ?? now : null;
+  const availability = { status, unavailableSince, absenceCheckedAt: unavailableSince ? trustedCheck ?? null : null };
 
   const saved = await db.listing.upsert({
     where: {
@@ -254,7 +254,7 @@ export async function upsertListing(
       hasTerrace: features.hasTerrace,
       hasStorageRoom: features.hasStorageRoom,
       hasGarage: features.hasGarage,
-      status: listing.status ?? "ACTIVE",
+      ...availability,
       isOpportunity: listing.skipScoring ? false : score >= 75,
       score,
       missingChecks: 0,
@@ -279,7 +279,7 @@ export async function upsertListing(
       hasTerrace: features.hasTerrace,
       hasStorageRoom: features.hasStorageRoom,
       hasGarage: features.hasGarage,
-      status: listing.status ?? "ACTIVE",
+      ...availability,
       isOpportunity: listing.skipScoring ? false : score >= 75,
       score,
       missingChecks: 0,
@@ -290,7 +290,13 @@ export async function upsertListing(
     select: { id: true },
   });
 
-  const changes = listingChanges(existing, listing);
+  const changes = listingChanges(existing ?? null, listing);
+  if (changes.some(({ kind }) => kind === "AVAILABLE")) {
+    await db.listingPersonal.updateMany({
+      where: { listingId: saved.id, OR: [{ seenAt: { not: null } }, { dismissedAt: { not: null } }] },
+      data: { seenAt: null, dismissedAt: null },
+    });
+  }
   const eventIds: string[] = [];
   for (const change of changes) {
     const event = await db.listingEvent.create({ data: { listingId: saved.id, ...change, occurredAt: now } });
@@ -325,30 +331,37 @@ export async function markMissingListingsUnavailable(
   seenExternalIds: string[],
   zoneSlugs: string[],
   db: Prisma.TransactionClient,
+  checkedAt = new Date(),
 ) {
   if (seenExternalIds.length === 0 || zoneSlugs.length === 0) return [];
-  const now = new Date();
-  const where: Prisma.ListingWhereInput = {
-    source, status: "ACTIVE", externalId: { notIn: seenExternalIds }, zone: { slug: { in: zoneSlugs } },
+  const coverage: Prisma.ListingWhereInput = {
+    source, externalId: { notIn: seenExternalIds }, zone: { slug: { in: zoneSlugs } },
   };
+  await db.listing.updateMany({
+    where: { ...coverage, status: "UNAVAILABLE" },
+    data: { absenceCheckedAt: checkedAt, lastCheckedAt: checkedAt },
+  });
+  const where = { ...coverage, status: "ACTIVE" as const };
   await db.listing.updateMany({
     where,
     data: {
       missingChecks: { increment: 1 },
-      lastCheckedAt: now,
+      lastCheckedAt: checkedAt,
     },
   });
 
   const removed = await db.listing.updateManyAndReturn({
-    where: { ...where, missingChecks: { gte: 3 }, lastSeenAt: { lte: new Date(now.getTime() - 24 * 3_600_000) } },
+    where: { ...where, missingChecks: { gte: 3 }, lastSeenAt: { lte: new Date(checkedAt.getTime() - 24 * 3_600_000) } },
     data: {
       status: "UNAVAILABLE",
-      lastCheckedAt: now,
+      unavailableSince: checkedAt,
+      absenceCheckedAt: checkedAt,
+      lastCheckedAt: checkedAt,
     },
     select: { id: true, price: true },
   });
   return db.listingEvent.createManyAndReturn({
-    data: removed.map((row) => ({ listingId: row.id, kind: "UNAVAILABLE", newPrice: row.price, occurredAt: now })),
+    data: removed.map((row) => ({ listingId: row.id, kind: "UNAVAILABLE", newPrice: row.price, occurredAt: checkedAt })),
     select: { id: true },
   });
 }

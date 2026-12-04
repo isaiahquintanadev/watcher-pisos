@@ -21,6 +21,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   if (!listing) notFound();
   const agency = await prisma.watchSource.findUnique({ where: { key: listing.source }, select: { name: true } });
   const original = publicUrl(listing.url);
+  const active = listing.status === "ACTIVE";
   const personal = listing.personal[0];
   const prices = listing.events.filter((event) => event.newPrice !== null &&
     ["PRICE_UP", "PRICE_DOWN", "DETECTED"].includes(event.kind)).reverse();
@@ -40,7 +41,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   ].filter(Boolean) as string[];
 
   return <Shell role={user.role} path="">
-    <Link href="/" className="button ghost back"><ArrowLeft size={17} aria-hidden /> Novedades</Link>
+    <Link href={listing.unavailableSince ? "/no-disponibles" : "/"} className="button ghost back"><ArrowLeft size={17} aria-hidden /> {listing.unavailableSince ? "No disponibles" : "Novedades"}</Link>
     <div className="detail-grid">
       <article className="surface detail-summary">
         <ListingImage src={publicUrl(listing.imageUrl, true)} eager />
@@ -48,11 +49,12 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <p className="location"><MapPin size={16} aria-hidden />{listing.zoneName} · {agency?.name ?? listing.source}</p>
           <h1>{listing.title}</h1>
           <p className="price">{money(listing.price)}</p>
-          <p className="muted"><time dateTime={listing.firstSeenAt.toISOString()} title={madridDate.format(listing.firstSeenAt)}>{detectedAgo(listing.firstSeenAt, new Date())}</time>{listing.status !== "ACTIVE" && " · No disponible"}</p>
+          <p className="muted"><time dateTime={listing.firstSeenAt.toISOString()} title={madridDate.format(listing.firstSeenAt)}>{detectedAgo(listing.firstSeenAt, new Date())}</time></p>
+          {!active && <p className="muted">No disponible{listing.unavailableSince && <> desde <time dateTime={listing.unavailableSince.toISOString()}>{madridDate.format(listing.unavailableSince)}</time></>}</p>}
           <p className="muted">Última comprobación {madridDate.format(listing.lastCheckedAt)}</p>
           {features.length > 0 && <ul className="feature-tags">{features.map((feature) => <li key={feature}>{feature}</li>)}</ul>}
           {original && <a className="button accent" href={original} rel="noreferrer" target="_blank">Abrir anuncio original <ArrowUpRight size={17} aria-hidden /></a>}
-          <DetailActions id={id} personal={personal} />
+          {active && <DetailActions id={id} personal={personal} />}
         </div>
         {listing.description && <section className="detail-body detail-description"><h2>Descripción</h2><p>{listing.description}</p></section>}
       </article>

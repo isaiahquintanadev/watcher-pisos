@@ -18,7 +18,7 @@ export async function setPersonal(ids: string[], operation: Operation, value: bo
   const field = fields[operation];
   return prisma.$transaction(async (db) => {
     const rows = await db.listing.findMany({
-      where: { id: { in: ids } }, select: { id: true, personal: { where: { userId: user.id }, select: { seenAt: true, dismissedAt: true, savedAt: true } } },
+      where: { id: { in: ids }, status: "ACTIVE" }, select: { id: true, personal: { where: { userId: user.id }, select: { seenAt: true, dismissedAt: true, savedAt: true } } },
     });
     const delta: Delta[] = [];
     for (const row of rows) {
@@ -44,7 +44,7 @@ export async function undoPersonal(operation: Operation, entries: Delta[]) {
       throw new Error("Acción inválida");
     }
     return prisma.listingPersonal.updateMany({
-      where: { userId: user.id, listingId: entry.id, [field]: after },
+      where: { userId: user.id, listingId: entry.id, listing: { status: "ACTIVE" }, [field]: after },
       data: { [field]: before },
     });
   })).then((rows) => rows.reduce((total, row) => total + row.count, 0));

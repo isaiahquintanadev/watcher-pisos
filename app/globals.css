@@ -38,11 +38,15 @@ svg { flex-shrink: 0; }
 .brand { display: inline-flex; gap: .65rem; align-items: center; text-decoration: none; font-weight: 740; font-size: 1.17rem; letter-spacing: -.04em; }
 .brand-icon { display: grid; place-items: center; width: 2.55rem; height: 2.55rem; border-radius: .65rem; background: var(--green); color: #f5eede; }
 .brand-secondary { font-weight: 480; }
+.shell-header { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
+.shell-tools { display: flex; align-items: center; }
+.shell-tools a { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: .5rem; color: var(--muted); }
+.shell-tools a:hover { background: var(--wash); color: var(--ink); }
+.shell-tools a[aria-current] { color: var(--green-deep); background: var(--soft-green); }
 .nav { display: flex; position: fixed; inset: auto 0 0; z-index: 20; justify-content: center; border-top: 1px solid var(--line); background: var(--paper); padding: .3rem max(.3rem, env(safe-area-inset-right)) max(.45rem, env(safe-area-inset-bottom)) max(.3rem, env(safe-area-inset-left)); }
 .nav a { flex: 1 1 0; min-height: 3.55rem; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: .13rem; padding: .3rem .1rem; border-radius: .5rem; color: var(--muted); font-weight: 610; font-size: .74rem; text-decoration: none; }
 .nav a:hover { background: var(--wash); color: var(--ink); }
 .nav a[aria-current] { color: var(--green-deep); background: var(--soft-green); }
-.nav-long { display: none; }
 .skip { position: fixed; left: 1rem; top: .6rem; transform: translateY(-180%); z-index: 40; padding: .65rem 1rem; background: var(--paper); color: var(--green); }
 .skip:focus { transform: none; }
 .page-heading { display: grid; gap: .48rem; margin-bottom: 1.25rem; }
@@ -180,11 +184,9 @@ legend { font-size: .94rem; font-weight: 720; margin-bottom: .22rem; }
   html { scroll-padding-bottom: 2rem; }
   .app-shell { display: grid; grid-template-columns: 13rem minmax(0, 1fr); }
   .side { padding: 1.55rem .85rem; position: sticky; top: 0; height: 100dvh; border-right: 1px solid var(--line); border-bottom: 0; }
-  .side .brand { margin: .2rem .25rem 1.7rem; }
+  .shell-header { align-items: flex-start; flex-direction: column; margin: .2rem 0 .85rem; }
   .nav { position: static; display: grid; gap: .35rem; border: 0; padding: 0; }
   .nav a { flex-direction: row; justify-content: start; gap: .65rem; padding: .6rem .65rem; min-height: 3rem; font-size: .93rem; }
-  .nav-long { display: inline; }
-  .nav-short { display: none; }
   .main { width: 100%; padding-top: 2.35rem; padding-bottom: 2.2rem; }
   .detail-grid { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
   .toast { bottom: 1rem; }

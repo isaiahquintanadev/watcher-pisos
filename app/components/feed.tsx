@@ -11,7 +11,8 @@ import { LiveFeed } from "./live-feed";
 const pages = {
   new: { href: "/", title: "Novedades", sub: "Los últimos anuncios que coinciden con tus preferencias." },
   saved: { href: "/guardados", title: "Guardados", sub: "Tus anuncios, apuntes y cambios de precio en un solo sitio." },
-  history: { href: "/historial", title: "Historial", sub: "Consulta los anuncios detectados y su evolución." },
+  history: { href: "/historial", title: "Historial", sub: "Tus anuncios vistos o descartados." },
+  unavailable: { href: "/no-disponibles", title: "No disponibles", sub: "Anuncios cuya retirada se ha confirmado en la web de origen." },
 };
 
 function hrefFor(path: string, query: SearchQuery, change: Record<string, string>) {
@@ -28,7 +29,8 @@ export async function Feed({ view, query }: { view: FeedView; query: SearchQuery
   const { href, title, sub } = pages[view];
   const { listings, page, total, zones, sources, stats } = await getFeed(user, view, query);
   const zone = param(query, "zona");
-  const extra = ["agencia", "tipo", "estado", "q"].some((key) => param(query, key));
+  const showState = view === "saved" || view === "history";
+  const extra = ["agencia", "tipo", "q"].some((key) => param(query, key)) || (showState && Boolean(param(query, "estado")));
   const names = Object.fromEntries(sources.map((source) => [source.key, source.name]));
   const totalPages = Math.ceil(total / pageSize);
   const EmptyIcon = view === "saved" ? Bookmark : extra || zone ? Search : Radar;
@@ -42,7 +44,10 @@ export async function Feed({ view, query }: { view: FeedView; query: SearchQuery
     emptyText = "Pulsa el icono de marcador en un anuncio para guardarlo.";
   } else if (view === "history") {
     emptyTitle = "Aún no hay anuncios en tu historial";
-    emptyText = "Puedes ampliar la búsqueda desde Ajustes.";
+    emptyText = "Cuando marques un anuncio como visto o descartado, aparecerá aquí.";
+  } else if (view === "unavailable") {
+    emptyTitle = "No hay anuncios retirados";
+    emptyText = "Las retiradas confirmadas aparecerán aquí.";
   }
   return <Shell role={user.role} path={href}>
     <header className="page-heading">
@@ -66,9 +71,9 @@ export async function Feed({ view, query }: { view: FeedView; query: SearchQuery
           <label>Tipo de inmueble<select name="tipo" defaultValue={param(query, "tipo")}>
             <option value="">Todos</option>{propertyTypes.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select></label>
-          {view !== "new" && <label>Estado<select name="estado" defaultValue={param(query, "estado")}>
-            <option value="">Todos</option><option value="activo">Activo</option><option value="revisado">Visto</option>
-            <option value="descartado">Descartado</option><option value="retirado">No disponible</option>
+          {showState && <label>Estado<select name="estado" defaultValue={param(query, "estado")}>
+            <option value="">Todos</option>{view === "saved" && <option value="activo">Sin descartar</option>}<option value="revisado">Visto</option>
+            <option value="descartado">Descartado</option>
           </select></label>}
           <button className="button accent">Aplicar filtros</button>
           {extra && <Link className="button ghost" href={hrefFor(href, {}, { zona: zone })}><X size={16} aria-hidden /> Limpiar filtros</Link>}

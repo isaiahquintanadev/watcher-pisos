@@ -51,6 +51,8 @@ model Listing {
   firstSeenAt     DateTime      @default(now())
   lastSeenAt      DateTime      @default(now())
   lastCheckedAt   DateTime      @default(now())
+  unavailableSince DateTime?
+  absenceCheckedAt DateTime?
   missingChecks   Int           @default(0)
   seenAt          DateTime?
   dismissedAt     DateTime?
@@ -64,6 +66,7 @@ model Listing {
   @@unique([source, externalId])
   @@index([source])
   @@index([status])
+  @@index([unavailableSince])
   @@index([isOpportunity])
   @@index([isFavorite])
   @@index([seenAt])
