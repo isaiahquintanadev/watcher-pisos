@@ -39,12 +39,13 @@ export async function runAgency(source: WatchSource) {
   });
   const crawl = newCrawl(source.baseUrl, source.crawlDelaySeconds);
   const config = await getActiveSearchConfig();
-  const listings = await inCrawl(crawl, () => scanAgency(source.key, config)).catch((error: unknown) => {
+  const { listings, recognizedCount } = await inCrawl(crawl, () => scanAgency(source.key, config)).catch((error: unknown) => {
     crawl.issue ||= error instanceof Error ? error.message : "Error al comprobar la agencia";
-    return [];
+    return { listings: [], recognizedCount: 0 };
   });
-  if (!listings.length && !crawl.issue && !["irizar", "onena", "inmohappy"].includes(source.key)) {
-    crawl.issue = "Sin fichas reconocibles para las zonas configuradas";
+  if (!recognizedCount && !crawl.recognizedDetails && !crawl.issue &&
+      !["irizar", "onena", "inmohappy"].includes(source.key)) {
+    crawl.issue = "No se pudo reconocer el inventario de la agencia";
   }
   const done = new Date();
   const issue = crawl.issue.slice(0, 250);
@@ -78,7 +79,10 @@ export async function runAgency(source: WatchSource) {
     const counts = { foundCount, createdCount, updatedCount: foundCount - createdCount, unavailableCount: removed.length };
     await db.scanRun.update({ where: { id: run.id }, data: {
       ...counts, result, ok: trusted, finishedAt: done, errorMessage: issue || null,
-      sourceStats: { requests: crawl.requests, partial: Boolean(issue), retryAt: crawl.retryAt || null, delaySeconds: crawl.delay / 1000 },
+      sourceStats: {
+        requests: crawl.requests, observed: Math.max(recognizedCount, crawl.recognizedDetails),
+        partial: Boolean(issue), retryAt: crawl.retryAt || null, delaySeconds: crawl.delay / 1000,
+      },
     } });
     await db.watchSource.update({ where: { id: source.id }, data: {
       consecutiveErrors: errors, lastResult: result, lastSuccessAt: trusted ? done : undefined,

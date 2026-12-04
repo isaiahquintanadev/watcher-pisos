@@ -26,6 +26,7 @@ export async function readDetails(
     const checked = known.get(url);
     if (checked && (!checked.matched || (listing?.zone && listing.status === "ACTIVE" &&
         now - checked.checkedAt.getTime() < 3 * 3_600_000))) {
+      if (crawl) crawl.recognizedDetails += 1;
       if (checked.matched && listing?.zone) result.push({
         source: listing.source, externalId: listing.externalId, url,
         title: listing.title, zoneName: listing.zoneName, zoneSlug: listing.zone.slug,
@@ -36,8 +37,15 @@ export async function readDetails(
     if (crawl?.stopped) continue;
     try {
       const detail = await parse(url);
-      if (detail) result.push(detail);
-      crawl?.checkpoints.set(url, Boolean(detail));
+      if (!detail) {
+        partialCrawl("No se pudo identificar una ficha del índice");
+        continue;
+      }
+      result.push(detail);
+      if (crawl) {
+        crawl.recognizedDetails += 1;
+        crawl.checkpoints.set(url, detail.zoneSlug !== "sin-zona");
+      }
     } catch (error) {
       partialCrawl(error instanceof Error ? error.message : "Error al leer una ficha");
     }

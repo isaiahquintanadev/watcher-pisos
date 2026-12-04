@@ -23,7 +23,10 @@ export async function scanAgency(key: string, config: ActiveSearchConfig) {
   const listings = await connector(config);
   const valid = listings.filter((listing) => listing.source === key && listing.externalId && listing.title &&
     listing.zoneSlug !== "sin-zona" && listing.url.length <= 1800);
-  return [...new Map(valid.map((listing) => [listing.externalId, listing])).values()];
+  return {
+    listings: [...new Map(valid.map((listing) => [listing.externalId, listing])).values()],
+    recognizedCount: listings.length,
+  };
 }
 
 // Solo se infieren retiradas cuando el conector recorre un índice con cobertura conocida.

@@ -12,7 +12,7 @@ export function newCrawl(base: string, delaySeconds: number) {
     hostname: new URL(base).hostname.replace(/^www\./, ""),
     delay: Math.max(2, delaySeconds) * 1000,
     deadline: Date.now() + 7 * 60_000,
-    remaining: 32, requests: 0, successes: 0, nextRequest: 0, retryAt: 0,
+    remaining: 32, requests: 0, successes: 0, recognizedDetails: 0, nextRequest: 0, retryAt: 0,
     issue: "", stopped: false, exhausted: false, tail: Promise.resolve(),
     cache: new Map<string, string>(),
     checkpoints: new Map<string, boolean>(),
