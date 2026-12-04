@@ -53,8 +53,9 @@ test("Persistencia, permisos de datos, cola y bloqueo sobre PostgreSQL aislado",
     assert.equal(waiting.status, "PENDING");
     assert.ok(waiting.nextAttemptAt > waiting.createdAt);
     await prisma.listing.update({ where: { id: first.id }, data: { missingChecks: 2, lastSeenAt: new Date(Date.now() - 25 * 3_600_000) } });
-    assert.deepEqual(await prisma.$transaction((db) => markMissingListingsUnavailable(key, [], db)), []);
-    assert.equal((await prisma.$transaction((db) => markMissingListingsUnavailable(key, ["anuncio-distinto"], db))).length, 1);
+    assert.deepEqual(await prisma.$transaction((db) => markMissingListingsUnavailable(key, [], [key], db)), []);
+    assert.deepEqual(await prisma.$transaction((db) => markMissingListingsUnavailable(key, ["anuncio-distinto"], ["otra-zona"], db)), []);
+    assert.equal((await prisma.$transaction((db) => markMissingListingsUnavailable(key, ["anuncio-distinto"], [key], db))).length, 1);
     assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: first.id } })).status, "UNAVAILABLE");
     const returned = await prisma.$transaction((db) => upsertListing({ ...listing, price: 220000 }, db));
     assert.equal((await prisma.listingEvent.findUniqueOrThrow({ where: { id: returned.eventIds[0] } })).kind, "AVAILABLE");

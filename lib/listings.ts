@@ -321,12 +321,13 @@ export function listingChanges(
 export async function markMissingListingsUnavailable(
   source: string,
   seenExternalIds: string[],
+  zoneSlugs: string[],
   db: Prisma.TransactionClient,
 ) {
-  if (seenExternalIds.length === 0) return [];
+  if (seenExternalIds.length === 0 || zoneSlugs.length === 0) return [];
   const now = new Date();
   const where: Prisma.ListingWhereInput = {
-    source, status: "ACTIVE", externalId: { notIn: seenExternalIds },
+    source, status: "ACTIVE", externalId: { notIn: seenExternalIds }, zone: { slug: { in: zoneSlugs } },
   };
   await db.listing.updateMany({
     where,

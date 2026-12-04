@@ -67,7 +67,7 @@ export async function runAgency(source: WatchSource) {
       });
     }
     const removed = trusted && source.baselineReady && tracksAbsence.has(source.key)
-      ? await markMissingListingsUnavailable(source.key, listings.map((listing) => listing.externalId), db)
+      ? await markMissingListingsUnavailable(source.key, listings.map((listing) => listing.externalId), config.zones.map((zone) => zone.slug), db)
       : [];
     eventIds.push(...removed.map((event) => event.id));
     if (source.baselineReady) await enqueueAgencyEvents(db, run.id, eventIds);

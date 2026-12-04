@@ -15,6 +15,8 @@ npm run worker:scan -- onena
 
 Copia `.env.example` a `.env`. En local, usa `DATABASE_URL` con `localhost` y configura `WATCHER_DEV_USER` con la cuenta local que quieras probar. Esta identidad es exclusiva de `next dev`. Usa un PostgreSQL aislado para verificación. `npm run lint`, `npm run typecheck` y `npm run build` verifican el proyecto.
 
+`npm test` comprueba la validación de Access, robots y Web Push. Para ejecutar también las pruebas de persistencia y cola, configura `WATCHER_TEST_DATABASE=isolated` y apunta `DATABASE_URL` a una base de pruebas ya migrada en los puertos locales 5544, 5545 o 5546.
+
 ## Producción
 
 El túnel apunta a `http://localhost:3000`. La web queda publicada en `127.0.0.1` y PostgreSQL se comunica por la red de Compose. Mantén en Access una aplicación para `pisos.isaiahhub.com` y una política que autorice las cuentas esperadas.

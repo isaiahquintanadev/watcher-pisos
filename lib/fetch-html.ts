@@ -109,7 +109,7 @@ async function robots(url: URL, crawl: Crawl) {
     if (/^\s*(?:<!doctype\s+html|<html\b)/i.test(content)) {
       stop(crawl, "robots.txt devolvió una página HTML");
     }
-    const rules = robotsParser(robotsUrl.href, content);
+    const rules = robotsParser(new URL("/robots.txt", url).href, content);
     robotsCache.set(url.origin, { until: Date.now() + 12 * 3_600_000, rules });
     return rules;
   }

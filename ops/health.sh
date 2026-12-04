@@ -6,6 +6,7 @@ state="${WATCHER_STATE_DIR:-$PWD/.watcher-state}"
 mkdir -p -m 700 "$state" "$state/metrics"
 exec 9>"$state/health.lock"
 flock -n 9 || exit 0
+find "$state" -maxdepth 1 -type f -name '.backup-*.partial' -mmin +1439 -delete
 
 read_cpu() {
   local user nice system idle iowait irq softirq steal
