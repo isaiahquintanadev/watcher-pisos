@@ -62,7 +62,7 @@ export function parseCatalogCards($: CheerioAPI, pageUrl: URL, source: AgencyCat
     const text = rss ? clean(field(layout.description).replace(/<sup>2<\/sup>/gi, "²")) : clean(card.text());
     const areaField = field(layout.area);
     const area = areaField.match(/^\d+(?:[,.]\d+)?$/)?.[0] ??
-      (areaField || text).match(/(\d+(?:[,.]\d+)?)\s*m(?:2|²)(?!\d)/i)?.[1];
+      (areaField || text).match(/(\d+(?:[,.]\d+)?)\s*m\s*(?:2|²)(?!\d)/i)?.[1];
     const roomText = layout.rooms ? card.find(layout.rooms).children().toArray().map((entry) => $(entry).text()).join(" ") : "";
     const bedroomIcon = card.find('[title="Habitaciones"]').first().get(0)?.prev;
     const rooms = field(layout.rooms).match(/^\d+$/)?.[0] ??
@@ -78,7 +78,7 @@ export function parseCatalogCards($: CheerioAPI, pageUrl: URL, source: AgencyCat
       description: rss ? text || undefined : [location, field(layout.description)].filter(Boolean).join(" · ") || undefined,
       imageUrl: imageUrl?.href, propertyType: propertyType(title, url.pathname),
       zoneSlug: zone?.slug ?? "sin-zona", zoneName: zone?.name ?? "Sin zona detectada",
-      price: priceInEuros(field(layout.price) || text), area: area ? Number.parseFloat(area.replace(",", ".")) : undefined,
+      price: priceInEuros(field(layout.price) || text), area: area ? Math.round(Number(area.replace(",", "."))) : undefined,
       rooms: rooms ? Number(rooms) : undefined, status: unavailable ? "UNAVAILABLE" : undefined,
       suppressDetectedNotification: layout.recentBadge ? !card.find(layout.recentBadge).length : undefined,
     });

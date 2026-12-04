@@ -95,7 +95,7 @@ test("Las tarjetas conservan tipos y referencias y descartan menciones geográfi
   };
   const result = parseCatalogCards(load(`
     <article><h2><a href="/inmueble/123">Piso con garaje</a></h2>
-      <address>Lejona, Bizkaia</address><span class="precio">245.000,00 €</span> 82 m² · 3 dormitorios
+      <address>Lejona, Bizkaia</address><span class="precio">245.000,00 €</span> 82,3 m² · 3 dormitorios
       <img src="/foto.jpg"></article>
     <article><h2>Tarjeta incompleta</h2></article>
     <article><h2><a href="https://otro.example/inmueble/234">Anuncio externo</a></h2></article>

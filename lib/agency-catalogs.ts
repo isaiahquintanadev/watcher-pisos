@@ -39,6 +39,15 @@ const inmotek: CatalogLayout = {
   pagination: 'a[href*="/es/buscador?"][href*="page="]:not([href$="page=1"]):not([href*="page=1&"])',
 };
 
+const ads: CatalogLayout = {
+  cards: "section.inmueble:not(.minifichamapa):has(.info-results)", link: 'a[href*="/ad/"]',
+  title: ".info-results h1", price: ".price", id: /\/ad\/(\d+)/,
+  empty: ".content", pagination: ".pagination a[href], .paginacion a[href]",
+};
+
+const fernandoBlancoSearch = (operation: number, town: number) =>
+  `https://www.fernandoblancoapi.com/buscarInmuebles?idTransaccion=${operation}&idTipo=0&idProvincia=1&idPoblacion=${town}`;
+
 function inmotekCatalog(key: string, name: string, origin: string, cities: string[]): AgencyCatalog {
   const search = new URL("/es/buscador", origin);
   for (const city of cities) search.searchParams.append("s_locations[]", city);
@@ -122,12 +131,7 @@ export const agencyCatalogs: AgencyCatalog[] = [
   {
     key: "riello", name: "Riello Inmobiliaria", listingUrl: "https://rielloinmobiliaria.com/ads/venta/inmueble/",
     extraUrls: ["https://rielloinmobiliaria.com/ads/alquiler/inmueble/"],
-    scanIntervalMinutes: 20, crawlDelaySeconds: 5,
-    layout: {
-      cards: "section.inmueble:not(.minifichamapa):has(.info-results)", link: 'a[href*="/ad/"]',
-      title: ".info-results h1", price: ".price", id: /\/ad\/(\d+)/,
-      empty: ".content", pagination: ".pagination a[href], .paginacion a[href]",
-    },
+    scanIntervalMinutes: 20, crawlDelaySeconds: 5, layout: ads,
   },
   {
     key: "barakaldo-berria", name: "Barakaldo Berria", listingUrl: "https://inmobiliariabarakaldo.com/inmuebles-venta-y-alquiler-en-barakaldo-y-alredededores",
@@ -199,6 +203,53 @@ export const agencyCatalogs: AgencyCatalog[] = [
       ...inmotek, cards: "#list_properties_search_type_4 .card-data",
       empty: "#list_properties_search_type_4", emptyText: /^$/,
       pagination: '.inmotek-pagination-bar a[href*="page="]:not([href$="page=1"]):not([href*="page=1&"])',
+    },
+  },
+  {
+    key: "inmoempresas", name: "Inmoempresas", listingUrl: "https://www.inmoempresas.com/ads/venta/inmueble/vizcaya-erandio",
+    extraUrls: [
+      "https://www.inmoempresas.com/ads/alquiler/inmueble/vizcaya-erandio",
+      "https://www.inmoempresas.com/ads/venta/inmueble/vizcaya-leioa",
+      "https://www.inmoempresas.com/ads/alquiler/inmueble/vizcaya-leioa",
+    ],
+    scanIntervalMinutes: 30, crawlDelaySeconds: 5, layout: ads,
+  },
+  {
+    key: "adges", name: "Inmobiliaria ADGES", listingUrl: "https://inmobiliaria.adges.es/buscador-de-inmuebles.php",
+    scanIntervalMinutes: 30, crawlDelaySeconds: 5,
+    layout: {
+      cards: "#home-properties article.property-item", link: 'h4 a[href*="/inmuebles/"]', title: "h4",
+      description: "p", price: ".price", id: /\/inmuebles\/([^/]+)\//,
+      pagination: 'a[href*="/buscador-de-inmuebles.php?page="]:not([href*="?page=1&"])',
+    },
+  },
+  {
+    key: "buenacasa", name: "Buenacasa", listingUrl: "https://www.buenacasa.es/buscar-inmueble/0",
+    scanIntervalMinutes: 60, crawlDelaySeconds: 5,
+    layout: {
+      cards: ".tabla_resultados tr.fila", link: 'a[href^="/inmueble/"]', title: "td:nth-child(3)",
+      location: "td:nth-child(4)", description: "td:nth-child(5)",
+      area: "td:nth-child(7)", rooms: "td:nth-child(8)", price: ".celda_precio", id: /\/(\d+)$/,
+      pagination: 'a[href^="/buscar-inmueble?page="]:not([href*="?page=1&"])',
+    },
+  },
+  {
+    key: "fernando-blanco", name: "Inmobiliaria Fernando Blanco", listingUrl: fernandoBlancoSearch(1, 27),
+    extraUrls: [fernandoBlancoSearch(2, 27), fernandoBlancoSearch(1, 53), fernandoBlancoSearch(2, 53)],
+    scanIntervalMinutes: 30, crawlDelaySeconds: 5,
+    layout: {
+      cards: ".listarInmuebles_inmueble:has(a.listado_inmuebles_enlace_ficha)",
+      link: "a.listado_inmuebles_enlace_ficha", title: 'a[href^="/propiedad/"]:not(.listado_inmuebles_enlace_ficha)',
+      location: ".listado_inmuebles_poblacion", price: ".listado_inmuebles_precio",
+      id: /\/(\d+)\/?$/, empty: ".listado_inmuebles_titulo_listado", emptyText: /\(\d+\s*-\s*0 de 0\)/i,
+    },
+  },
+  {
+    key: "en-casa-de-ana", name: "En Casa de Ana", listingUrl: "https://encasadeana.com/inmuebles/",
+    scanIntervalMinutes: 30, crawlDelaySeconds: 5,
+    layout: {
+      cards: "section.inmueble", link: "h2 a.stretched-link", title: "h2", location: ".inmueble-zona",
+      price: ".inmueble-precio", id: /\/(ECA[0-9]+)\/?$/i,
     },
   },
 ];
