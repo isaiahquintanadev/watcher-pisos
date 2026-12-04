@@ -52,3 +52,22 @@ test("Fechas locales y origen de suscripciones push", () => {
   assert.equal(validPushEndpoint("https://127.0.0.1/test"), false);
   assert.equal(validPushEndpoint("https://fcm.googleapis.com:81/test"), false);
 });
+
+test("Irizar conserva la referencia al leer el listado de un municipio", async () => {
+  process.env.DATABASE_URL ||= "postgresql://test:test@127.0.0.1:5544/test";
+  const { parseIrizarCards } = await import("@/worker/sources/local-real-estate/irizar");
+  const now = new Date();
+  const html = `<div id="list_properties_search_type_4"><article class="card-data" data-name="IRBTEST">
+    <a href="/es/propiedad/IRBTEST"><h3 class="title-text-card-search">Piso de prueba</h3></a>
+    <p class="address-text-card-search">Erandio, Bizkaia</p>
+    <p class="desc-text-card-search-list">Vivienda de 95 m²</p>
+    <section class="features1-text-card-search">3 <i title="Habitaciones"></i><i title="Ascensor"></i></section>
+    <div class="price-text-card-search">298.000 €</div></article></div>`;
+  const result = parseIrizarCards(html, new URL("https://www.irizar.es/es/buscador"), { zones: [{
+    id: "zone", slug: "erandio", name: "Erandio", keywords: ["erandio"], postalCodes: [],
+    createdAt: now, updatedAt: now, isActive: true, priority: 1,
+  }] });
+  assert.equal(result.recognized, true);
+  assert.deepEqual(result.listings.map(({ externalId, price, rooms, area }) => ({ externalId, price, rooms, area })),
+    [{ externalId: "IRBTEST", price: 298000, rooms: 3, area: 95 }]);
+});

@@ -22,6 +22,7 @@ export type NormalizedListing = {
   status?: ListingStatus;
   skipScoring?: boolean;
   cached?: boolean;
+  preserveDescription?: boolean;
 };
 
 export type UpsertListingResult = {
@@ -206,7 +207,7 @@ export async function upsertListing(
         externalId: listing.externalId,
       },
     },
-    select: { id: true, price: true, area: true, status: true },
+    select: { id: true, price: true, area: true, status: true, description: true },
   });
   if (existing && listing.cached) {
     await db.listing.update({
@@ -239,7 +240,7 @@ export async function upsertListing(
     update: {
       url: listing.url,
       title: listing.title,
-      description: listing.description?.slice(0, 20_000),
+      description: listing.preserveDescription && existing?.description ? undefined : listing.description?.slice(0, 20_000),
       imageUrl: listing.imageUrl,
       propertyType: listing.propertyType,
       zoneId: zone.id,

@@ -1,219 +1,97 @@
+import * as cheerio from "cheerio";
 import { fetchHtmlWithTimeout, partialCrawl } from "@/lib/fetch-html";
 import type { NormalizedListing } from "@/lib/listings";
-import type { ActiveSearchConfig } from "@/lib/search-config";
-import { findConfiguredZone, inferPropertyType } from "@/lib/search-config";
-import { MAX_PAGES } from "./pagination";
+import { findConfiguredZone, inferPropertyType, normalize, type ActiveSearchConfig } from "@/lib/search-config";
+import { fetchAllPaginatedHtmls } from "./pagination";
 
-const BASE_URL = "https://www.irizar.es/";
-const SEARCH_URL = "https://www.irizar.es/es/buscador";
-const COUNT_URL = "https://www.irizar.es/es/action/get_num_properties_search";
-const DATA_URL = "https://www.irizar.es/es/action/get_data_property_search";
-const PAGE_SIZE = 24;
-const HEADERS = {
-  Accept: "application/json, text/javascript, */*; q=0.01",
-  "Accept-Language": "es-ES,es;q=0.9",
-  Origin: "https://www.irizar.es",
-  Referer: SEARCH_URL,
-  "User-Agent": "Mozilla/5.0 watcher-pisos/0.1",
-  "X-Requested-With": "XMLHttpRequest",
-};
+const searchUrl = "https://www.irizar.es/es/buscador";
+const headers = { Accept: "text/html", "Accept-Language": "es-ES,es;q=0.9" };
+type Zones = Pick<ActiveSearchConfig, "zones">;
 
-type IrizarSearchResponse = {
-  property_search?: IrizarProperty[];
-};
+export async function fetchIrizarListings(config: ActiveSearchConfig) {
+  const index = new URL(config.sources.find((source) => source.key === "irizar")?.listingUrl ?? searchUrl);
+  const cityForm = cheerio.load(await fetchPage(index.href));
+  const cities = cityForm("#sf_location option[data-province]").toArray().flatMap((element) => {
+    const option = cityForm(element);
+    const town = option.text().trim();
+    const location = option.attr("value");
+    const province = option.attr("data-province");
+    if (!location || !province || !/^\d+$/.test(location) || !/^\d+$/.test(province)) return [];
+    const includesAstrabudua = normalize(town) === "erandio" && config.zones.some((zone) => zone.slug === "astrabudua");
+    return includesAstrabudua || findConfiguredZone(town, config) ? [{ province, location }] : [];
+  });
+  const result = new Map<string, NormalizedListing>();
+  if (!cities.length) partialCrawl("El buscador público de Irizar no muestra municipios configurados");
 
-type IrizarCountResponse = {
-  num_properties?: number;
-};
-
-type IrizarProperty = {
-  propertyCode: string;
-  propertyTitle?: string | null;
-  propertyReference?: string | null;
-  propertyDescription?: string | null;
-  propertyOperation?: {
-    operationType?: string | null;
-    operationPriceSale?: number | null;
-    operationPriceRent?: number | null;
-    operationVisibilitySale?: boolean | null;
-    operationVisibilityRent?: boolean | null;
-  };
-  propertyAddress?: {
-    addressTown?: string | null;
-    addressProvince?: string | null;
-    addressZone?: string | null;
-    addressSubZone?: string | null;
-  };
-  propertyFeatures?: {
-    featuresType?: string | null;
-    featuresSubType?: string | null;
-    featuresAreaConstructed?: string | number | null;
-    featuresAreaUsable?: string | number | null;
-    featuresRooms?: number | null;
-  };
-  propertyMedia?: {
-    url_large?: string | null;
-  };
-};
-
-export async function fetchIrizarListings(config: ActiveSearchConfig): Promise<NormalizedListing[]> {
-  const count = await fetchCount();
-  const listings: NormalizedListing[] = [];
-
-  if (count > PAGE_SIZE * MAX_PAGES) partialCrawl("El índice supera el límite de páginas de la comprobación");
-  for (let offset = 0; offset < Math.min(count, PAGE_SIZE * MAX_PAGES); offset += PAGE_SIZE) {
-    const response = await fetchSearchPage(offset).catch((error: Error) => {
-      partialCrawl(error.message);
-      return null;
+  // Se consultan los mismos filtros públicos que utiliza el formulario.
+  for (const city of cities) {
+    const town = new URL(index);
+    town.search = new URLSearchParams(city).toString();
+    const pages = await fetchAllPaginatedHtmls({
+      initialUrl: town.href, fetchHtml: fetchPage,
+      discoverPaginationUrls(html) {
+        const $ = cheerio.load(html);
+        return $(".inmotek-pagination-bar a[href]").toArray().flatMap((element) => {
+          const next = new URL($(element).attr("href")!, town);
+          const page = next.searchParams.get("page") ?? "";
+          if (next.origin !== town.origin || next.pathname !== town.pathname ||
+            next.searchParams.get("location") !== city.location || !/^\d+$/.test(page) || +page < 2) return [];
+          return [next.href];
+        });
+      },
     });
-    if (!response?.property_search?.length) {
-      partialCrawl("El índice devolvió una página incompleta");
-      break;
-    }
-
-    for (const property of response.property_search ?? []) {
-      const listing = normalizeProperty(property, config);
-
-      if (listing) {
-        listings.push(listing);
-      }
+    for (const page of pages) {
+      const inventory = parseIrizarCards(page, town, config);
+      if (!inventory.recognized) partialCrawl("Irizar devolvió una página sin un inventario reconocible");
+      for (const listing of inventory.listings) result.set(listing.externalId, listing);
     }
   }
-
-  return dedupe(listings);
+  return [...result.values()];
 }
 
-async function fetchCount() {
-  const response = await postForm<IrizarCountResponse>(COUNT_URL, {
-    search_group: "false",
-    web_group: "true",
-    check_filter_groups: "1",
+export function parseIrizarCards(html: string, page: URL, config: Zones) {
+  const $ = cheerio.load(html);
+  const catalog = $("#list_properties_search_type_4");
+  const cards = catalog.find(".card-data[data-name]");
+  let recognized = cards.length === 0 && catalog.length > 0;
+  const listings: NormalizedListing[] = [];
+  cards.each((_, element) => {
+    const card = $(element);
+    const id = card.attr("data-name") ?? "";
+    const title = card.find(".title-text-card-search").first().text().trim();
+    const address = card.find(".address-text-card-search").first().text().trim();
+    const description = card.find(".desc-text-card-search-list").first().text().trim();
+    const href = card.find('a[href*="/propiedad/"]').first().attr("href");
+    if (!id || !title || !address || !href) return;
+    const url = new URL(href, page);
+    if (url.origin !== page.origin || !url.pathname.endsWith("/" + id)) return;
+    recognized = true;
+    const zone = findConfiguredZone(address, config) ?? findConfiguredZone(title, config);
+    if (!zone) return;
+    const price = card.find(".price-text-card-search").first().text().match(/([\d.,\s]+)\s*€/u)?.[1];
+    const attributes = card.find('[class*="features1-text-card"], [class*="features2-text-card"]');
+    const bedrooms = attributes.find('[title="Habitaciones"]').first().get(0)?.prev;
+    const rooms = bedrooms?.type === "text" ? bedrooms.data.match(/\d+/)?.[0] : undefined;
+    const area = (attributes.text() + " " + description).match(/(\d+)\s*m(?:2|²)(?!\d)/u)?.[1];
+    const image = card.find(".carousel-item.active img, img").first().attr("src");
+    const type = inferPropertyType(title);
+    listings.push({
+      source: "irizar", externalId: id, title, url: url.href,
+      description: [title, address, description].filter(Boolean).join(" - "),
+      preserveDescription: true,
+      imageUrl: image ? new URL(image, url).href : undefined, propertyType: type === "otro" ? undefined : type,
+      zoneSlug: zone.slug, zoneName: zone.name,
+      price: price ? Number(price.replace(/\D/g, "")) : undefined,
+      area: area ? Number(area) : undefined, rooms: rooms ? Number(rooms) : undefined,
+      hasElevator: attributes.find('[title="Ascensor"]').length > 0 || undefined,
+      hasGarage: attributes.find('[title="Garaje"]').length > 0 || undefined,
+      hasStorageRoom: attributes.find('[title="Trastero"]').length > 0 || undefined,
+      hasTerrace: attributes.find('[title="Terraza"]').length > 0 || undefined,
+    });
   });
-
-  if (typeof response.num_properties !== "number" || response.num_properties < 0) {
-    throw new Error("Irizar no devolvió el número de inmuebles");
-  }
-  return response.num_properties;
+  return { listings, recognized };
 }
 
-async function fetchSearchPage(offset: number) {
-  return postForm<IrizarSearchResponse>(DATA_URL, {
-    limit: `${offset},${PAGE_SIZE}`,
-    search_group: "false",
-    web_group: "true",
-    check_filter_groups: "1",
-  });
-}
-
-async function postForm<T>(url: string, data: Record<string, string>) {
-  const text = await fetchHtmlWithTimeout(url, {
-    method: "POST",
-    headers: {
-      ...HEADERS,
-      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-    },
-    body: new URLSearchParams(data),
-  }).catch((error) => {
-    throw new Error(`Irizar: ${error instanceof Error ? error.message : String(error)}`);
-  });
-
-  return JSON.parse(text) as T;
-}
-
-function normalizeProperty(
-  property: IrizarProperty,
-  config: Pick<ActiveSearchConfig, "zones">,
-): NormalizedListing | null {
-  if (!property.propertyCode) {
-    return null;
-  }
-
-  const address = [
-    property.propertyAddress?.addressSubZone,
-    property.propertyAddress?.addressZone,
-    property.propertyAddress?.addressTown,
-    property.propertyAddress?.addressProvince,
-  ].filter(Boolean).join(", ");
-  const title =
-    cleanText(property.propertyTitle ?? "") ||
-    [property.propertyFeatures?.featuresType, "en venta", address].filter(Boolean).join(" ");
-  const description = cleanText(stripHtml(property.propertyDescription ?? ""));
-  const zone = findConfiguredZone(address, config);
-
-  if (!zone) {
-    return null;
-  }
-
-  const url = new URL(`propiedad/${property.propertyCode}`, BASE_URL).toString();
-  const price = property.propertyOperation?.operationVisibilitySale === false
-    ? undefined
-    : toInteger(property.propertyOperation?.operationPriceSale);
-
-  return {
-    source: "irizar",
-    externalId: property.propertyCode,
-    url,
-    title,
-    description: [title, address, description].filter(Boolean).join(" - "),
-    imageUrl: property.propertyMedia?.url_large ? new URL(property.propertyMedia.url_large, BASE_URL).toString() : undefined,
-    propertyType: inferPropertyType(`${property.propertyFeatures?.featuresType ?? ""} ${property.propertyFeatures?.featuresSubType ?? ""} ${title}`),
-    zoneSlug: zone?.slug ?? "sin-zona",
-    zoneName: zone?.name ?? "Sin zona detectada",
-    price,
-    area: toInteger(property.propertyFeatures?.featuresAreaConstructed) ?? toInteger(property.propertyFeatures?.featuresAreaUsable),
-    rooms: toInteger(property.propertyFeatures?.featuresRooms),
-    hasElevator: inferIrizarBooleanFeature(description, ["ascensor", "elevador"], ["sin ascensor", "no tiene ascensor", "no dispone de ascensor"]),
-  };
-}
-
-function inferIrizarBooleanFeature(text: string, positiveKeywords: string[], negativeKeywords: string[]) {
-  const normalized = normalizeText(text);
-
-  if (negativeKeywords.some((keyword) => normalized.includes(normalizeText(keyword)))) {
-    return false;
-  }
-
-  if (positiveKeywords.some((keyword) => normalized.includes(normalizeText(keyword)))) {
-    return true;
-  }
-
-  return undefined;
-}
-
-function toInteger(value?: string | number | null) {
-  if (value === null || value === undefined || value === "") {
-    return undefined;
-  }
-
-  const parsed = typeof value === "number" ? value : Number.parseFloat(String(value).replace(",", "."));
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return undefined;
-  }
-
-  return Math.round(parsed);
-}
-
-function dedupe(listings: NormalizedListing[]) {
-  const byId = new Map<string, NormalizedListing>();
-
-  for (const listing of listings) {
-    byId.set(listing.externalId, listing);
-  }
-
-  return [...byId.values()];
-}
-
-function stripHtml(value: string) {
-  return value.replace(/<[^>]+>/g, " ");
-}
-
-function cleanText(value: string) {
-  return value.replace(/\s+/g, " ").trim();
-}
-
-function normalizeText(value: string) {
-  return value
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
+function fetchPage(url: string) {
+  return fetchHtmlWithTimeout(url, { headers });
 }
