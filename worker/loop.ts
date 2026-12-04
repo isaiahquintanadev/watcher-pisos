@@ -22,6 +22,7 @@ async function main() {
   await ensureDefaultSearchConfig();
   await closeInterruptedScans();
   const running = new Map<string, boolean>();
+  let amurizaRunning = false;
   let stopping = false;
   let capacity = concurrency();
   let capacityAt = 0;
@@ -35,12 +36,24 @@ async function main() {
         capacityAt = Date.now() + 60_000;
       }
       const slots = capacity - running.size;
-      if (slots > 0 && await diskAllowsScan()) {
+      if ((slots > 0 || !amurizaRunning) && await diskAllowsScan()) {
         const now = new Date();
+        if (!amurizaRunning) {
+          // La espera entre páginas de Amuriza no ocupa plazas del planificador general.
+          const amuriza = await prisma.watchSource.findFirst({
+            where: { key: "amuriza", isActive: true, OR: [{ nextScanAt: null }, { nextScanAt: { lte: now } }] },
+          });
+          if (amuriza) {
+            amurizaRunning = true;
+            void runAgency(amuriza).catch(() => recordScanFailure(amuriza)).catch(() => {
+              console.error("No se pudo guardar el resultado de amuriza");
+            }).finally(() => { amurizaRunning = false; });
+          }
+        }
         let slowRunning = [...running.values()].includes(true);
-        const due = await prisma.watchSource.findMany({
+        const due = slots > 0 ? await prisma.watchSource.findMany({
           where: {
-            isActive: true, key: { notIn: [...running.keys()] },
+            isActive: true, key: { notIn: ["amuriza", ...running.keys()] },
             crawlDelaySeconds: slowRunning ? { lt: slowCrawlDelay } : undefined,
             OR: [
               { nextScanAt: null }, { nextScanAt: { lte: now } },
@@ -48,7 +61,7 @@ async function main() {
           },
           orderBy: [{ manualRequestedAt: { sort: "asc", nulls: "last" } }, { nextScanAt: { sort: "asc", nulls: "first" } }, { key: "asc" }],
           take: slots,
-        });
+        }) : [];
         for (const source of due) {
           const slow = source.crawlDelaySeconds >= slowCrawlDelay;
           if (slow && slowRunning) continue;
@@ -66,7 +79,7 @@ async function main() {
       await sleep(15_000);
     }
   }
-  while (running.size) await sleep(250);
+  while (running.size || amurizaRunning) await sleep(250);
   await lock.end();
 }
 

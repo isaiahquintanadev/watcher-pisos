@@ -6,6 +6,7 @@ import { markMissingListingsUnavailable, upsertListing } from "@/lib/listings";
 import { enqueueAgencyEvents } from "@/lib/notification-queue";
 import { getActiveSearchConfig } from "@/lib/search-config";
 import { scanAgency, tracksAbsence } from "@/worker/sources/local-real-estate";
+import { runAmuriza } from "./run-amuriza";
 
 const minute = 60_000;
 export const concurrency = () => Math.min(3, Math.max(1, Math.floor(Number(process.env.CRAWL_CONCURRENCY) || 2)));
@@ -32,6 +33,9 @@ export async function schedulerLock() {
 }
 
 export async function runAgency(source: WatchSource) {
+  if (source.key === "amuriza") {
+    return runAmuriza(source, effectiveInterval(source), (success, retryAt, now) => nextAgencyScan(source, success, retryAt, now));
+  }
   const run = await prisma.scanRun.create({ data: { source: source.key } });
   // Reserva el siguiente turno incluso si el proceso se interrumpe.
   await prisma.watchSource.update({

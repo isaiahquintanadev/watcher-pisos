@@ -17,14 +17,25 @@ async function main() {
   }
   try {
     await closeInterruptedScans();
+    const scan = async (source: (typeof sources)[number]) => {
+      if (source.nextScanAt && source.nextScanAt > new Date() && source.consecutiveErrors) return null;
+      return runAgency(source).catch(async () => { await recordScanFailure(source); return null; });
+    };
+    const failed = (result: Awaited<ReturnType<typeof scan>>) =>
+      !result || ["PARTIAL", "UNREACHABLE", "PERSISTENT_ERROR"].includes(result.result);
+    const amuriza = sources.find((source) => source.key === "amuriza");
+    const amurizaScan = amuriza ? Promise.allSettled([scan(amuriza)]) : Promise.resolve([]);
+    const regular = sources.filter((source) => source.key !== "amuriza");
     let incomplete = false;
     const size = concurrency();
-    for (let index = 0; index < sources.length; index += size) {
-      const results = await Promise.all(sources.slice(index, index + size).map(async (source) => {
-        if (source.nextScanAt && source.nextScanAt > new Date() && source.consecutiveErrors) return null;
-        return runAgency(source).catch(async () => { await recordScanFailure(source); return null; });
-      }));
-      incomplete ||= results.some((result) => !result || ["PARTIAL", "UNREACHABLE", "PERSISTENT_ERROR"].includes(result.result));
+    try {
+      for (let index = 0; index < regular.length; index += size) {
+        const results = await Promise.all(regular.slice(index, index + size).map(scan));
+        incomplete ||= results.some(failed);
+      }
+    } finally {
+      const results = await amurizaScan;
+      incomplete ||= results.some((result) => result.status === "rejected" || failed(result.value));
     }
     if (incomplete) process.exitCode = 1;
   } finally {

@@ -106,3 +106,38 @@ test("Las tarjetas conservan tipos y referencias y descartan menciones geográfi
     { externalId: "123", price: 245000, rooms: 3, area: 82, zoneSlug: "leioa", propertyType: "piso" },
   ]);
 });
+
+test("Amuriza guarda cada página antes de pedir la siguiente y conserva los filtros", async (t) => {
+  process.env.DATABASE_URL ||= "postgresql://test:test@127.0.0.1:5544/test";
+  const { fetchAmurizaPages } = await import("@/worker/sources/local-real-estate/amuriza");
+  const now = new Date();
+  const zones = ["astrabudua", "erandio", "leioa"].map((slug) => ({
+    id: slug, slug, name: slug, keywords: [slug], postalCodes: [], priority: 1,
+    isActive: true, createdAt: now, updatedAt: now,
+  }));
+  const saved: string[][] = [];
+  let outage = false;
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url: URL) => {
+    assert.deepEqual(url.searchParams.getAll("s_locations[]"), ["l7524", "l7553"]);
+    const page = url.searchParams.get("page") ?? "1";
+    if (page === "2") {
+      assert.deepEqual(saved, [["AMR1"]]);
+      if (outage) return new Response(null, { status: 503 });
+    }
+    const zone = page === "1" ? "Astrabudua, Erandio" : "Leioa";
+    return new Response(`<div id="results_list"><div id="s_list_head"><p class="s-list-head-count">2 Inmuebles</p></div>
+      <article class="card-data"><a href="/es/propiedad/AMR${page}">Ver ficha</a>
+        <h2 class="title-text-card-search">Piso en ${zone}</h2><p class="address-text-card-search">${zone}</p>
+      </article><a class="page-next" href="/es/buscador?page=${Number(page) + 1}">Siguiente</a></div>`);
+  });
+  const save = async (listings: { externalId: string }[]) => { saved.push(listings.map(({ externalId }) => externalId)); };
+
+  await fetchAmurizaPages({ zones }, save);
+  assert.deepEqual(saved, [["AMR1"], ["AMR2"]]);
+  assert.equal(fetchMock.mock.callCount(), 2);
+
+  saved.length = 0;
+  outage = true;
+  await assert.rejects(fetchAmurizaPages({ zones }, save), /HTTP 503/);
+  assert.deepEqual(saved, [["AMR1"]]);
+});

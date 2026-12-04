@@ -64,6 +64,10 @@ export type AgencyCatalog = {
   layout: CatalogLayout;
 };
 
+export const amurizaCatalog = inmotekCatalog(
+  "amuriza", "Amuriza / Margen Derecha", "https://www.amurizainmobiliaria.es/", ["l7524", "l7553"],
+);
+
 export const agencyCatalogs: AgencyCatalog[] = [
   {
     key: "quorum", name: "Quorum", listingUrl: "https://inmobiliariaquorum.com/viviendas-venta/Margen_Derecha/",
@@ -192,7 +196,7 @@ export const agencyCatalogs: AgencyCatalog[] = [
     scanIntervalMinutes: 30, crawlDelaySeconds: 6,
     layout: { cards: "channel > item", link: "link", title: "title", location: "title", description: "description", image: "media\\:content" },
   },
-  inmotekCatalog("amuriza", "Amuriza / Margen Derecha", "https://www.amurizainmobiliaria.es/", ["l7524", "l7553"]),
+  amurizaCatalog,
   inmotekCatalog("etxelan", "Etxelan", "https://www.inmobiliariaetxelan.com/", ["l14193"]),
   inmotekCatalog("elbotxo", "Inmobiliaria El Botxo", "https://www.inmobiliariaelbotxo.com/", ["l7524"]),
   {
