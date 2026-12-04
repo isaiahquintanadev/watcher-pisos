@@ -24,7 +24,7 @@ function sameAgency(url: URL, other: URL) {
 }
 
 function priceInEuros(text: string) {
-  const amount = text.match(/(\d{1,3}(?:[.\s]\d{3})+|\d+)(?:,\d{1,2})?\s*(?:€|EUR)/i)?.[1] ??
+  const amount = text.match(/(?<![\p{L}\d])(\d{1,3}(?:[.\s]\d{3})+|\d+)(?:,\d{1,2})?\s*(?:€|EUR)/iu)?.[1] ??
     text.match(/(?:€|EUR)\s*(\d{1,3}(?:[.\s]\d{3})+|\d+)/i)?.[1];
   return amount ? Number(amount.replace(/\D/g, "")) : undefined;
 }

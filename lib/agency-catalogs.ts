@@ -158,8 +158,8 @@ export const agencyCatalogs: AgencyCatalog[] = [
       cards: ".template-property-grid .property-grids", link: "a.teaser-hover",
       title: ".property-location-address", location: ".property-location-country .location-items",
       description: ".post-excerpt", area: ".property-buildingsize-size", reference: ".post-excerpt",
-      price: ".property-price", idElement: '[id^="property-"]', id: /property-(\d+)/,
-      pagination: ".pagination a[href], a.btn-ajax-next[href]",
+      price: ".property-element-price", idElement: '[id^="property-"]', id: /property-(\d+)/,
+      pagination: ".pagination a.next[href], a[rel='next'][href]",
     },
   },
   {
