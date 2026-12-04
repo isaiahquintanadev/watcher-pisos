@@ -1,4 +1,5 @@
 import type { ActiveSearchConfig } from "@/lib/search-config";
+import { agencyCatalogs } from "@/lib/agency-catalogs";
 import { fetchAnkarListings } from "./local-real-estate/ankar";
 import { fetchCasalistListings } from "./local-real-estate/casalist";
 import { fetchChomonListings } from "./local-real-estate/chomon";
@@ -9,12 +10,19 @@ import { fetchIrizarListings } from "./local-real-estate/irizar";
 import { fetchLacasaListings } from "./local-real-estate/lacasa";
 import { fetchOnenaListings } from "./local-real-estate/onena";
 import { fetchPisosLeioaListings } from "./local-real-estate/pisos-leioa";
+import { fetchCatalogFeed, fetchCatalogListings } from "./local-real-estate/catalog-cards";
+import { fetchBizkaiaListings } from "./local-real-estate/bizkaia";
 
 const connectors = new Map([
   ["ankar", fetchAnkarListings], ["casalist", fetchCasalistListings], ["chomon", fetchChomonListings],
   ["elkano", fetchElkanoListings], ["galea", fetchGaleaListings], ["inmohappy", fetchInmoHappyListings],
   ["irizar", fetchIrizarListings], ["lacasa", fetchLacasaListings], ["onena", fetchOnenaListings],
   ["pisosleioa", fetchPisosLeioaListings],
+  ...agencyCatalogs.map((source) => {
+    const fetchCatalog = source.key === "bizkaia-inmo" ? fetchBizkaiaListings :
+      source.key === "infogestion" ? fetchCatalogFeed : fetchCatalogListings;
+    return [source.key, (config: ActiveSearchConfig) => fetchCatalog(source, config)] as const;
+  }),
 ]);
 
 export async function scanAgency(key: string, config: ActiveSearchConfig) {
@@ -25,7 +33,7 @@ export async function scanAgency(key: string, config: ActiveSearchConfig) {
     listing.zoneSlug !== "sin-zona" && listing.url.length <= 1800);
   return {
     listings: [...new Map(valid.map((listing) => [listing.externalId, listing])).values()],
-    recognizedCount: listings.length,
+    recognizedCount: new Set(listings.map((listing) => listing.externalId)).size,
   };
 }
 

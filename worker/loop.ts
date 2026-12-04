@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { readFile, writeFile } from "node:fs/promises";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaultSearchConfig } from "@/lib/search-config";
-import { closeInterruptedScans, concurrency, recordScanFailure, runAgency, schedulerLock } from "@/worker/run";
+import { closeInterruptedScans, concurrency, recordScanFailure, runAgency, schedulerLock, slowCrawlDelay } from "@/worker/run";
 
 async function diskAllowsScan() {
   const path = process.env.WATCHER_OPS_PATH;
@@ -21,7 +21,7 @@ async function main() {
   if (!lock) return;
   await ensureDefaultSearchConfig();
   await closeInterruptedScans();
-  const running = new Set<string>();
+  const running = new Map<string, boolean>();
   let stopping = false;
   let capacity = concurrency();
   let capacityAt = 0;
@@ -31,15 +31,18 @@ async function main() {
       if (Date.now() >= capacityAt) {
         const settings = await prisma.operationStatus.findUnique({ where: { key: "settings" } });
         const value = (settings?.value as { concurrency?: number } | null)?.concurrency;
-        capacity = value && value >= 1 && value <= 3 ? value : concurrency();
+        capacity = value && Number.isInteger(value) && value >= 1 && value <= 3 ? value : concurrency();
         capacityAt = Date.now() + 60_000;
       }
       const slots = capacity - running.size;
       if (slots > 0 && await diskAllowsScan()) {
         const now = new Date();
+        let slowRunning = [...running.values()].includes(true);
         const due = await prisma.watchSource.findMany({
           where: {
-            isActive: true, key: { notIn: [...running] }, OR: [
+            isActive: true, key: { notIn: [...running.keys()] },
+            crawlDelaySeconds: slowRunning ? { lt: slowCrawlDelay } : undefined,
+            OR: [
               { nextScanAt: null }, { nextScanAt: { lte: now } },
             ],
           },
@@ -47,7 +50,10 @@ async function main() {
           take: slots,
         });
         for (const source of due) {
-          running.add(source.key);
+          const slow = source.crawlDelaySeconds >= slowCrawlDelay;
+          if (slow && slowRunning) continue;
+          slowRunning ||= slow;
+          running.set(source.key, slow);
           void runAgency(source).catch(() => recordScanFailure(source)).catch(() => {
             console.error(`No se pudo guardar el resultado de ${source.key}`);
           }).finally(() => running.delete(source.key));

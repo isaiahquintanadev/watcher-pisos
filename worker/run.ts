@@ -8,7 +8,8 @@ import { getActiveSearchConfig } from "@/lib/search-config";
 import { scanAgency, tracksAbsence } from "@/worker/sources/local-real-estate";
 
 const minute = 60_000;
-export const concurrency = () => Math.min(3, Math.max(1, Number(process.env.CRAWL_CONCURRENCY) || 2));
+export const concurrency = () => Math.min(3, Math.max(1, Math.floor(Number(process.env.CRAWL_CONCURRENCY) || 2)));
+export const slowCrawlDelay = 60;
 export const effectiveInterval = (source: WatchSource) => Math.max(source.scanIntervalMinutes, 10);
 
 export function nextAgencyScan(source: WatchSource, success: boolean, retryAt: number, now: number) {
@@ -38,14 +39,15 @@ export async function runAgency(source: WatchSource) {
     data: { nextScanAt: new Date(Date.now() + effectiveInterval(source) * minute), manualRequestedAt: null },
   });
   // Irizar anuncia cuatro minutos entre peticiones y se consulta por municipio.
-  const crawl = newCrawl(source.baseUrl, source.crawlDelaySeconds, source.key === "irizar" ? 36 : undefined);
+  const minutes = source.key === "irizar" ? 36 : source.crawlDelaySeconds >= slowCrawlDelay ? 18 : undefined;
+  const crawl = newCrawl(source.baseUrl, source.crawlDelaySeconds, minutes);
   const config = await getActiveSearchConfig();
   const { listings, recognizedCount } = await inCrawl(crawl, () => scanAgency(source.key, config)).catch((error: unknown) => {
     crawl.issue ||= error instanceof Error ? error.message : "Error al comprobar la agencia";
     return { listings: [], recognizedCount: 0 };
   });
-  if (!recognizedCount && !crawl.recognizedDetails && !crawl.issue &&
-      !["irizar", "onena", "inmohappy"].includes(source.key)) {
+  if (!recognizedCount && !crawl.recognizedDetails && !crawl.verifiedEmpty && !crawl.issue &&
+      !["irizar", "inmohappy"].includes(source.key)) {
     crawl.issue = "No se pudo reconocer el inventario de la agencia";
   }
   const done = new Date();
@@ -59,7 +61,7 @@ export async function runAgency(source: WatchSource) {
     for (const listing of listings) {
       const result = await upsertListing(listing, db);
       if (result.created) createdCount += 1;
-      eventIds.push(...result.eventIds);
+      if (!result.created || !listing.suppressDetectedNotification) eventIds.push(...result.eventIds);
     }
     for (const [url, matched] of crawl.checkpoints) {
       await db.crawlDetail.upsert({
@@ -68,7 +70,7 @@ export async function runAgency(source: WatchSource) {
         update: { matched, checkedAt: done },
       });
     }
-    const removed = trusted && source.baselineReady && tracksAbsence.has(source.key)
+    const removed = trusted && foundCount > 0 && source.baselineReady && tracksAbsence.has(source.key)
       ? await markMissingListingsUnavailable(source.key, listings.map((listing) => listing.externalId), config.zones.map((zone) => zone.slug), db)
       : [];
     eventIds.push(...removed.map((event) => event.id));
@@ -78,22 +80,24 @@ export async function runAgency(source: WatchSource) {
       ? (createdCount ? "NEW_LISTINGS" : "NO_NEWS")
       : (errors >= 3 && !crawl.exhausted ? "PERSISTENT_ERROR" : crawl.successes ? "PARTIAL" : "UNREACHABLE");
     const counts = { foundCount, createdCount, updatedCount: foundCount - createdCount, unavailableCount: removed.length };
+    const observed = Math.max(recognizedCount, crawl.recognizedDetails);
+    const extractionErrors = Math.max(crawl.extractionErrors, Number(Boolean(issue)));
     await db.scanRun.update({ where: { id: run.id }, data: {
       ...counts, result, ok: trusted, finishedAt: done, errorMessage: issue || null,
       sourceStats: {
-        requests: crawl.requests, observed: Math.max(recognizedCount, crawl.recognizedDetails),
+        requests: crawl.requests, observed, extractionErrors,
         partial: Boolean(issue), retryAt: crawl.retryAt || null, delaySeconds: crawl.delay / 1000,
       },
     } });
     await db.watchSource.update({ where: { id: source.id }, data: {
       consecutiveErrors: errors, lastResult: result, lastSuccessAt: trusted ? done : undefined,
       baselineReady: source.baselineReady || trusted,
-      nextScanAt: nextAgencyScan(source, trusted || crawl.exhausted, crawl.retryAt, done.getTime()),
+      nextScanAt: nextAgencyScan(source, trusted, crawl.retryAt, done.getTime()),
     } });
-    return { result, ...counts };
+    return { result, observed, extractionErrors, ...counts };
   }, { timeout: 45_000 });
 
-  console.log(`${source.key} · ${stats.result} · ${foundCount} anuncios · ${stats.createdCount} nuevos · ${Math.round((+done - +run.startedAt) / 1000)} s`);
+  console.log(`${source.key} · ${stats.result} · ${stats.observed} extraídos · ${foundCount} en zona · ${stats.createdCount} nuevos · ${stats.updatedCount} existentes · ${stats.extractionErrors} errores · ${Math.round((+done - +run.startedAt) / 1000)} s${issue ? ` · ${issue}` : ""}`);
   return stats;
 }
 

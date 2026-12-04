@@ -57,7 +57,9 @@ async function scanCities(index: URL, cities: { province: string; location: stri
     });
     for (const page of pages) {
       const inventory = parseIrizarCards(page, town, config);
-      if (!inventory.recognized) partialCrawl("Irizar devolvió una página sin un inventario reconocible");
+      if (!inventory.recognized || inventory.errors) {
+        partialCrawl("Irizar devolvió una página con fichas incompletas", inventory.errors);
+      }
       for (const listing of inventory.listings) result.set(listing.externalId, listing);
     }
   }
@@ -69,6 +71,7 @@ export function parseIrizarCards(html: string, page: URL, config: Zones) {
   const catalog = $("#list_properties_search_type_4");
   const cards = catalog.find(".card-data[data-name]");
   let recognized = cards.length === 0 && catalog.length > 0;
+  let errors = 0;
   const listings: NormalizedListing[] = [];
   cards.each((_, element) => {
     const card = $(element);
@@ -77,12 +80,17 @@ export function parseIrizarCards(html: string, page: URL, config: Zones) {
     const address = card.find(".address-text-card-search").first().text().trim();
     const description = card.find(".desc-text-card-search-list").first().text().trim();
     const href = card.find('a[href*="/propiedad/"]').first().attr("href");
-    if (!id || !title || !address || !href) return;
+    if (!id || !title || !address || !href) {
+      errors += 1;
+      return;
+    }
     const url = new URL(href, page);
-    if (url.origin !== page.origin || !url.pathname.endsWith("/" + id)) return;
+    if (url.origin !== page.origin || !url.pathname.endsWith("/" + id)) {
+      errors += 1;
+      return;
+    }
     recognized = true;
     const zone = findConfiguredZone(address, config) ?? findConfiguredZone(title, config);
-    if (!zone) return;
     const price = card.find(".price-text-card-search").first().text().match(/([\d.,\s]+)\s*€/u)?.[1];
     const attributes = card.find('[class*="features1-text-card"], [class*="features2-text-card"]');
     const bedrooms = attributes.find('[title="Habitaciones"]').first().get(0)?.prev;
@@ -95,7 +103,7 @@ export function parseIrizarCards(html: string, page: URL, config: Zones) {
       description: [title, address, description].filter(Boolean).join(" - "),
       preserveDescription: true,
       imageUrl: image ? new URL(image, url).href : undefined, propertyType: type === "otro" ? undefined : type,
-      zoneSlug: zone.slug, zoneName: zone.name,
+      zoneSlug: zone?.slug ?? "sin-zona", zoneName: zone?.name ?? "Sin zona detectada",
       price: price ? Number(price.replace(/\D/g, "")) : undefined,
       area: area ? Number(area) : undefined, rooms: rooms ? Number(rooms) : undefined,
       hasElevator: attributes.find('[title="Ascensor"]').length > 0 || undefined,
@@ -104,7 +112,7 @@ export function parseIrizarCards(html: string, page: URL, config: Zones) {
       hasTerrace: attributes.find('[title="Terraza"]').length > 0 || undefined,
     });
   });
-  return { listings, recognized };
+  return { listings, recognized, errors };
 }
 
 function fetchPage(url: string) {

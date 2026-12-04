@@ -1,5 +1,6 @@
 import type { NormalizedListing } from "@/lib/listings";
 import { prisma } from "@/lib/prisma";
+import { agencyCatalogs } from "@/lib/agency-catalogs";
 
 export type ActiveSearchConfig = Awaited<ReturnType<typeof getActiveSearchConfig>>;
 
@@ -121,13 +122,17 @@ const DEFAULT_ZONES = [
 ];
 
 export async function ensureDefaultSearchConfig() {
-  for (const source of DEFAULT_SOURCES) {
-    await prisma.watchSource.upsert({
-      where: { key: source.key },
-      update: {},
-      create: source,
-    });
-  }
+  const now = Date.now();
+  await prisma.watchSource.createMany({
+    skipDuplicates: true,
+    data: [
+      ...DEFAULT_SOURCES,
+      ...agencyCatalogs.map(({ key, name, listingUrl, scanIntervalMinutes, crawlDelaySeconds }, index) => ({
+        key, name, listingUrl, scanIntervalMinutes, crawlDelaySeconds,
+        baseUrl: new URL("/", listingUrl).href, isActive: true, nextScanAt: new Date(now + index * 6_000),
+      })),
+    ],
+  });
 
   for (const zone of DEFAULT_ZONES) {
     await prisma.watchZone.upsert({
@@ -180,11 +185,34 @@ export async function getActiveSearchConfig() {
 }
 
 export function findConfiguredZone(text: string, config: Pick<ActiveSearchConfig, "zones">) {
-  const normalized = normalize(text);
+  const asWords = (value: string) => normalize(value).replace(/[^a-z0-9]+/g, " ").trim();
+  const normalized = ` ${asWords(text)} `;
 
   return config.zones.find((zone) =>
-    [...zone.keywords, ...zone.postalCodes].some((keyword) => normalized.includes(normalize(keyword))),
+    [...zone.keywords, ...zone.postalCodes].some((keyword) => {
+      const words = asWords(keyword);
+      return words && normalized.includes(` ${words} `);
+    }),
   );
+}
+
+export function findCatalogZone(location: string, title: string, config: Pick<ActiveSearchConfig, "zones">) {
+  const place = normalize(location).trim();
+  const direct = normalize(title).split(/\b(?:junto a|cerca de|proxim[oa] a|a (?:\d+|pocos|unos) minutos? de|con vistas? (?:a|al))\b/)[0];
+  if (/\b(?:gipuzkoa|guipuzcoa)\b/.test(place)) return undefined;
+  const bySlug = (slug: string) => config.zones.find((zone) => zone.slug === slug);
+  if (/\bastrabudua\b/.test(`${place} ${direct}`)) return bySlug("astrabudua") ?? bySlug("erandio");
+  if (/\b(?:leioa|lejona)\b/.test(place)) return bySlug("leioa");
+  if (/\berandio\b/.test(place)) return bySlug("erandio");
+  if (/\b(?:bilbao|getxo|guecho|barakaldo|berango|sondika|loiu|sopela)\b/.test(place)) {
+    return findConfiguredZone(location, { zones: config.zones.filter(({ slug }) => !["astrabudua", "erandio", "leioa"].includes(slug)) });
+  }
+  if (/\b(?:leioa|lejona)\b/.test(direct)) return bySlug("leioa");
+  if (/\berandio\b/.test(direct)) return bySlug("erandio");
+  if (/^(?:barrio (?:de )?)?(?:altzaga|asua|enekuri)$/.test(place)) return bySlug("erandio");
+  if (/^(?:barrio (?:de )?)?(?:lamiako|lamako|estartetxe|pinosolo|sarriena|peruri|udondo)$/.test(place)) return bySlug("leioa");
+  const custom = { zones: config.zones.filter(({ slug }) => !["astrabudua", "erandio", "leioa"].includes(slug)) };
+  return findConfiguredZone(location || direct, custom);
 }
 
 export function inferPropertyType(title: string) {

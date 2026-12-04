@@ -23,6 +23,7 @@ export type NormalizedListing = {
   skipScoring?: boolean;
   cached?: boolean;
   preserveDescription?: boolean;
+  suppressDetectedNotification?: boolean;
 };
 
 export type UpsertListingResult = {

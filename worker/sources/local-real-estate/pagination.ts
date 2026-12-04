@@ -6,16 +6,18 @@ export async function fetchAllPaginatedHtmls({
   initialUrl,
   fetchHtml,
   discoverPaginationUrls,
+  maxPages = MAX_PAGES,
 }: {
   initialUrl: string;
   fetchHtml: (url: string) => Promise<string>;
   discoverPaginationUrls: (html: string, baseUrl: string) => string[];
+  maxPages?: number;
 }) {
   const htmls: string[] = [];
   const visited = new Set<string>();
   const pending = [normalizeUrl(initialUrl)];
 
-  while (pending.length > 0 && visited.size < MAX_PAGES) {
+  while (pending.length > 0 && visited.size < maxPages) {
     const url = pending.shift();
 
     if (!url || visited.has(url)) {

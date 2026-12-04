@@ -71,3 +71,38 @@ test("Irizar conserva la referencia al leer el listado de un municipio", async (
   assert.deepEqual(result.listings.map(({ externalId, price, rooms, area }) => ({ externalId, price, rooms, area })),
     [{ externalId: "IRBTEST", price: 298000, rooms: 3, area: 95 }]);
 });
+
+test("Las tarjetas conservan tipos y referencias y descartan menciones geográficas incidentales", async () => {
+  process.env.DATABASE_URL ||= "postgresql://test:test@127.0.0.1:5544/test";
+  const { load } = await import("cheerio");
+  const { findCatalogZone } = await import("@/lib/search-config");
+  const { parseCatalogCards } = await import("@/worker/sources/local-real-estate/catalog-cards");
+  const now = new Date();
+  const zones = ["astrabudua", "erandio", "leioa"].map((slug) => ({
+    id: slug, slug, name: slug, keywords: [slug], postalCodes: [],
+    createdAt: now, updatedAt: now, isActive: true, priority: 1,
+  }));
+  assert.equal(findCatalogZone("Astrabudúa, Erandio", "", { zones })?.slug, "astrabudua");
+  assert.equal(findCatalogZone("Altzaga-Erandio", "", { zones })?.slug, "erandio");
+  assert.equal(findCatalogZone("Altzaga, Gipuzkoa", "", { zones }), undefined);
+  assert.equal(findCatalogZone("Lamiako", "", { zones })?.slug, "leioa");
+  assert.equal(findCatalogZone("Getxo", "Vivienda a pocos minutos de Leioa", { zones }), undefined);
+
+  const listingUrl = "https://agencia.example/inmuebles/";
+  const catalog = {
+    key: "agencia", name: "Agencia de prueba", listingUrl, scanIntervalMinutes: 30, crawlDelaySeconds: 5,
+    layout: { cards: "article", link: "h2 a", title: "h2", location: "address", price: ".precio", id: /\/(\d+)$/ },
+  };
+  const result = parseCatalogCards(load(`
+    <article><h2><a href="/inmueble/123">Piso con garaje</a></h2>
+      <address>Lejona, Bizkaia</address><span class="precio">245.000,00 €</span> 82 m² · 3 dormitorios
+      <img src="/foto.jpg"></article>
+    <article><h2>Tarjeta incompleta</h2></article>
+    <article><h2><a href="https://otro.example/inmueble/234">Anuncio externo</a></h2></article>
+  `), new URL(listingUrl), catalog, { zones });
+  assert.equal(result.errors, 2);
+  assert.deepEqual(result.listings.map(({ externalId, price, rooms, area, zoneSlug, propertyType }) =>
+    ({ externalId, price, rooms, area, zoneSlug, propertyType })), [
+    { externalId: "123", price: 245000, rooms: 3, area: 82, zoneSlug: "leioa", propertyType: "piso" },
+  ]);
+});

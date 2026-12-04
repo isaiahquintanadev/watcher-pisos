@@ -12,7 +12,7 @@ export function newCrawl(base: string, delaySeconds: number, maxMinutes = 7) {
     hostname: new URL(base).hostname.replace(/^www\./, ""),
     delay: Math.max(2, delaySeconds) * 1000,
     deadline: Date.now() + maxMinutes * 60_000,
-    remaining: 32, requests: 0, successes: 0, recognizedDetails: 0, nextRequest: 0, retryAt: 0,
+    remaining: 32, requests: 0, successes: 0, recognizedDetails: 0, extractionErrors: 0, verifiedEmpty: false, nextRequest: 0, retryAt: 0,
     issue: "", stopped: false, exhausted: false, tail: Promise.resolve(),
     cache: new Map<string, string>(),
     checkpoints: new Map<string, boolean>(),
@@ -22,9 +22,11 @@ export function newCrawl(base: string, delaySeconds: number, maxMinutes = 7) {
 export const inCrawl = <T>(crawl: Crawl, work: () => T) => context.run(crawl, work);
 export const currentCrawl = () => context.getStore();
 
-export function partialCrawl(reason: string) {
+export function partialCrawl(reason: string, errors = 0) {
   const crawl = currentCrawl();
-  if (crawl && !crawl.issue) crawl.issue = reason;
+  if (!crawl) return;
+  crawl.issue ||= reason;
+  crawl.extractionErrors += errors;
 }
 
 export function retryAfter(value: string | null, now = Date.now()) {
@@ -168,8 +170,11 @@ export async function fetchHtmlWithTimeout(url: string, init: RequestInit, timeo
     return readText(response, 5 * 1024 * 1024);
   }
   const work = crawl.tail.then(() => fetchInCrawl(url, init, timeoutMs, crawl)).catch((error: Error) => {
-    partialCrawl(error.name === "TimeoutError" ? "La agencia tardó demasiado en responder" : error.message);
-    throw error;
+    const code = (error.cause as { code?: string } | undefined)?.code;
+    const message = error.name === "TimeoutError" ? "La agencia tardó demasiado en responder" :
+      code && /^[A-Z0-9_]+$/.test(code) ? `Falló la conexión (${code})` : error.message;
+    partialCrawl(message, 1);
+    throw new Error(message, { cause: error });
   });
   crawl.tail = work.then(() => undefined, () => undefined);
   return work;
