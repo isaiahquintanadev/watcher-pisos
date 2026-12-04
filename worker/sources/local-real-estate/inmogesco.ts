@@ -4,6 +4,7 @@ import type { NormalizedListing } from "@/lib/listings";
 import type { ActiveSearchConfig } from "@/lib/search-config";
 import { findConfiguredZone, inferPropertyType, normalize } from "@/lib/search-config";
 import { fetchAllPaginatedHtmls } from "./pagination";
+import { readDetails } from "./details";
 
 type InmogescoSourceOptions = {
   key: string;
@@ -36,7 +37,7 @@ export async function fetchInmogescoListings(
     }
   }
 
-  const listings = await mapWithConcurrency([...detailUrls], 2, async (url) => {
+  const listings = await readDetails(options.key, [...detailUrls], async (url) => {
     const html = await fetchHtml(url, options.key);
     return parseInmogescoDetail(html, url, config, options);
   });
@@ -240,20 +241,6 @@ function dedupe(listings: Array<NormalizedListing | null>) {
   return [...byId.values()];
 }
 
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  concurrency: number,
-  task: (item: T) => Promise<R>,
-) {
-  const results: R[] = [];
-
-  for (let index = 0; index < items.length; index += concurrency) {
-    const batch = items.slice(index, index + concurrency);
-    results.push(...await Promise.all(batch.map(task)));
-  }
-
-  return results;
-}
 
 function cleanText(value: string) {
   return value.replace(/\s+/g, " ").trim();

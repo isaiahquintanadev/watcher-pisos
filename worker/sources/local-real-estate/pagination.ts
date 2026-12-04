@@ -1,3 +1,7 @@
+import { partialCrawl } from "@/lib/fetch-html";
+
+export const MAX_PAGES = 20;
+
 export async function fetchAllPaginatedHtmls({
   initialUrl,
   fetchHtml,
@@ -11,7 +15,7 @@ export async function fetchAllPaginatedHtmls({
   const visited = new Set<string>();
   const pending = [normalizeUrl(initialUrl)];
 
-  while (pending.length > 0) {
+  while (pending.length > 0 && visited.size < MAX_PAGES) {
     const url = pending.shift();
 
     if (!url || visited.has(url)) {
@@ -19,7 +23,11 @@ export async function fetchAllPaginatedHtmls({
     }
 
     visited.add(url);
-    const html = await fetchHtml(url);
+    const html = await fetchHtml(url).catch((error: Error) => {
+      partialCrawl(error.message);
+      return null;
+    });
+    if (html === null) break;
     htmls.push(html);
 
     for (const discoveredUrl of discoverPaginationUrls(html, url)) {
@@ -31,6 +39,7 @@ export async function fetchAllPaginatedHtmls({
     }
   }
 
+  if (pending.length) partialCrawl("El índice supera el límite de páginas de la comprobación");
   return htmls;
 }
 

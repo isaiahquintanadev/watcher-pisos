@@ -1,9 +1,10 @@
 import * as cheerio from "cheerio";
-import { fetchHtmlWithTimeout } from "@/lib/fetch-html";
+import { fetchHtmlWithTimeout, partialCrawl } from "@/lib/fetch-html";
 import type { NormalizedListing } from "@/lib/listings";
 import type { ActiveSearchConfig } from "@/lib/search-config";
 import { findConfiguredZone, inferPropertyType, normalize } from "@/lib/search-config";
 import { fetchAllPaginatedHtmls } from "./pagination";
+import { readDetails } from "./details";
 
 const CASALIST_URL = "https://casalist.es/";
 const DEFAULT_CASALIST_LISTING_URL = "https://casalist.es/inmuebles/";
@@ -20,23 +21,14 @@ export async function fetchCasalistListings(config: ActiveSearchConfig): Promise
     }
   }
 
-  const enriched = new Map<string, NormalizedListing>();
-
-  for (const listing of byExternalId.values()) {
-    try {
-      const detailHtml = await fetchHtml(listing.url);
-      enriched.set(listing.externalId, parseCasalistListingDetail(detailHtml, listing, config));
-    } catch (error) {
-      console.error(
-        error instanceof Error
-          ? `No se pudo enriquecer Casalist ${listing.url}: ${error.message}`
-          : error,
-      );
-      enriched.set(listing.externalId, listing);
-    }
+  if (!byExternalId.size && htmlPages.length === 0) partialCrawl("No se pudo comprobar el inventario");
+  const byUrl = new Map([...byExternalId.values()].map((listing) => [listing.url, listing]));
+  const enriched = await readDetails("casalist", [...byUrl.keys()], async (url) =>
+    parseCasalistListingDetail(await fetchHtml(url), byUrl.get(url)!, config));
+  for (const listing of enriched) {
+    if (!listing.cached) byExternalId.set(listing.externalId, listing);
   }
-
-  return [...enriched.values()];
+  return [...byExternalId.values()];
 }
 
 export function parseCasalistListingCards(

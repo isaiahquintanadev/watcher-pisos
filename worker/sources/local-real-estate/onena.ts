@@ -1,5 +1,5 @@
 import * as cheerio from "cheerio";
-import { fetchHtmlWithTimeout } from "@/lib/fetch-html";
+import { fetchHtmlWithTimeout, partialCrawl } from "@/lib/fetch-html";
 import type { NormalizedListing } from "@/lib/listings";
 import type { ActiveSearchConfig } from "@/lib/search-config";
 import { findConfiguredZone, inferPropertyType } from "@/lib/search-config";
@@ -9,7 +9,9 @@ const ONENA_URL = "https://www.inmobiliariaonena.com/";
 export async function fetchOnenaListings(config: ActiveSearchConfig): Promise<NormalizedListing[]> {
   const source = config.sources.find((item) => item.key === "onena");
   const html = await fetchHtml(source?.listingUrl ?? ONENA_URL);
-  return parseOnenaListings(html, config);
+  const listings = parseOnenaListings(html, config);
+  if (!listings.length && !/\/inmueble\//i.test(html)) partialCrawl("No se reconoció el listado de anuncios");
+  return listings;
 }
 
 export function parseOnenaListings(html: string, config: Pick<ActiveSearchConfig, "zones">): NormalizedListing[] {

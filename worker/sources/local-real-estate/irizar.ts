@@ -1,7 +1,8 @@
-import { fetchHtmlWithTimeout } from "@/lib/fetch-html";
+import { fetchHtmlWithTimeout, partialCrawl } from "@/lib/fetch-html";
 import type { NormalizedListing } from "@/lib/listings";
 import type { ActiveSearchConfig } from "@/lib/search-config";
 import { findConfiguredZone, inferPropertyType } from "@/lib/search-config";
+import { MAX_PAGES } from "./pagination";
 
 const BASE_URL = "https://www.irizar.es/";
 const SEARCH_URL = "https://www.irizar.es/es/buscador";
@@ -59,8 +60,16 @@ export async function fetchIrizarListings(config: ActiveSearchConfig): Promise<N
   const count = await fetchCount();
   const listings: NormalizedListing[] = [];
 
-  for (let offset = 0; offset < count; offset += PAGE_SIZE) {
-    const response = await fetchSearchPage(offset);
+  if (count > PAGE_SIZE * MAX_PAGES) partialCrawl("El índice supera el límite de páginas de la comprobación");
+  for (let offset = 0; offset < Math.min(count, PAGE_SIZE * MAX_PAGES); offset += PAGE_SIZE) {
+    const response = await fetchSearchPage(offset).catch((error: Error) => {
+      partialCrawl(error.message);
+      return null;
+    });
+    if (!response?.property_search?.length) {
+      partialCrawl("El índice devolvió una página incompleta");
+      break;
+    }
 
     for (const property of response.property_search ?? []) {
       const listing = normalizeProperty(property, config);
@@ -81,7 +90,10 @@ async function fetchCount() {
     check_filter_groups: "1",
   });
 
-  return response.num_properties ?? 0;
+  if (typeof response.num_properties !== "number" || response.num_properties < 0) {
+    throw new Error("Irizar no devolvió el número de inmuebles");
+  }
+  return response.num_properties;
 }
 
 async function fetchSearchPage(offset: number) {

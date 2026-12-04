@@ -1,6 +1,5 @@
 import nodemailer from "nodemailer";
 import { getPropertyTypeLabel, inferPropertyType } from "@/lib/search-config";
-import { prisma } from "@/lib/prisma";
 
 type NotificationListing = {
   id: string;
@@ -33,73 +32,6 @@ export async function sendNewListingsEmail(
   });
 }
 
-export async function notifyNewListings(createdListingIds: string[]) {
-  if (createdListingIds.length === 0) {
-    return 0;
-  }
-
-  const settings = await prisma.searchSettings.findUnique({
-    where: { id: "default" },
-    select: { notificationEmail: true, notificationTypes: true },
-  });
-
-  const destination = settings?.notificationEmail?.trim();
-  const notificationTypes = settings?.notificationTypes ?? [];
-
-  if (!destination || notificationTypes.length === 0) {
-    return 0;
-  }
-
-  const listings = await prisma.listing.findMany({
-    where: {
-      id: { in: createdListingIds },
-      notifiedAt: null,
-      status: "ACTIVE",
-    },
-    orderBy: { firstSeenAt: "desc" },
-    select: {
-      id: true,
-      title: true,
-      url: true,
-      source: true,
-      zoneName: true,
-      price: true,
-      area: true,
-      rooms: true,
-      propertyType: true,
-    },
-  });
-
-  const matchingListings = listings.filter((listing) =>
-    notificationTypes.includes(listing.propertyType ?? inferPropertyType(listing.title)),
-  );
-
-  if (matchingListings.length === 0) {
-    return 0;
-  }
-
-  try {
-    await sendNewListingsEmail(destination, matchingListings);
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message === "Falta configuracion SMTP en .env."
-    ) {
-      console.warn("No se enviaron notificaciones: falta configuracion SMTP.");
-      return 0;
-    }
-
-    throw error;
-  }
-
-  await prisma.listing.updateMany({
-    where: { id: { in: matchingListings.map((listing) => listing.id) } },
-    data: { notifiedAt: new Date() },
-  });
-
-  return matchingListings.length;
-}
-
 export async function sendTestEmail(destination: string) {
   const transporter = createTransporter();
 
@@ -125,7 +57,7 @@ export async function sendTestEmail(destination: string) {
   });
 }
 
-function createTransporter() {
+export function createTransporter() {
   const host = process.env.SMTP_HOST;
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASSWORD ?? process.env.SMTP_PASS;
@@ -139,6 +71,10 @@ function createTransporter() {
     host,
     port,
     secure: port === 465,
+    requireTLS: port !== 465,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
     auth: {
       user,
       pass,

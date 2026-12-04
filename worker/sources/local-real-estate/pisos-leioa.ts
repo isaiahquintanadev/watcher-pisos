@@ -3,6 +3,7 @@ import { fetchHtmlWithTimeout } from "@/lib/fetch-html";
 import type { NormalizedListing } from "@/lib/listings";
 import type { ActiveSearchConfig } from "@/lib/search-config";
 import { findConfiguredZone, inferPropertyType, normalize } from "@/lib/search-config";
+import { readDetails } from "./details";
 
 const BASE_URL = "https://pisoscompraventaleioa.com/";
 const DEFAULT_LISTING_URL = "https://pisoscompraventaleioa.com/inmuebles/";
@@ -17,7 +18,7 @@ export async function fetchPisosLeioaListings(config: ActiveSearchConfig): Promi
   const listingUrl = source?.listingUrl || DEFAULT_LISTING_URL;
   const html = await fetchHtml(listingUrl);
   const detailUrls = parseDetailUrls(html, listingUrl);
-  const listings = await mapWithConcurrency(detailUrls, 2, async (url) => parseDetail(await fetchHtml(url), url, config));
+  const listings = await readDetails("pisosleioa", detailUrls, async (url) => parseDetail(await fetchHtml(url), url, config));
 
   return dedupe(listings);
 }
@@ -131,20 +132,6 @@ function dedupe(listings: Array<NormalizedListing | null>) {
   return [...byId.values()];
 }
 
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  concurrency: number,
-  task: (item: T) => Promise<R>,
-) {
-  const results: R[] = [];
-
-  for (let index = 0; index < items.length; index += concurrency) {
-    const batch = items.slice(index, index + concurrency);
-    results.push(...await Promise.all(batch.map(task)));
-  }
-
-  return results;
-}
 
 function cleanText(value: string) {
   return value.replace(/\s+/g, " ").trim();

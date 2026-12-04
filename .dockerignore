@@ -7,3 +7,6 @@ docker-compose.yml
 .env
 .env.*
 !.env.example
+.watcher-state
+.playwright-cli
+generated

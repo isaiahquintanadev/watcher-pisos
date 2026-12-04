@@ -1,4 +1,5 @@
 import type { ListingStatus } from "@/generated/prisma/enums";
+import type { ListingEventKind, Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 
 export type NormalizedListing = {
@@ -20,11 +21,13 @@ export type NormalizedListing = {
   hasGarage?: boolean;
   status?: ListingStatus;
   skipScoring?: boolean;
+  cached?: boolean;
 };
 
 export type UpsertListingResult = {
   id: string;
   created: boolean;
+  eventIds: string[];
 };
 
 export function calculatePricePerSquare(price?: number, area?: number) {
@@ -193,18 +196,25 @@ function inferListingPropertyType(title: string) {
 
 export async function upsertListing(
   listing: NormalizedListing,
+  db: Prisma.TransactionClient = prisma,
 ): Promise<UpsertListingResult> {
   const now = new Date();
-  const existing = await prisma.listing.findUnique({
+  const existing = await db.listing.findUnique({
     where: {
       source_externalId: {
         source: listing.source,
         externalId: listing.externalId,
       },
     },
-    select: { id: true },
+    select: { id: true, price: true, area: true, status: true },
   });
-  const zone = await prisma.zone.upsert({
+  if (existing && listing.cached) {
+    await db.listing.update({
+      where: { id: existing.id }, data: { lastSeenAt: now, lastCheckedAt: now, missingChecks: 0 },
+    });
+    return { id: existing.id, created: false, eventIds: [] };
+  }
+  const zone = await db.zone.upsert({
     where: { slug: listing.zoneSlug },
     update: {
       name: listing.zoneName,
@@ -216,10 +226,10 @@ export async function upsertListing(
     },
   });
   const score = listing.skipScoring ? 0 : calculateScore(listing);
-  const pricePerSquare = calculatePricePerSquare(listing.price, listing.area);
+  const pricePerSquare = calculatePricePerSquare(listing.price ?? existing?.price ?? undefined, listing.area ?? existing?.area ?? undefined);
   const features = inferListingFeatures(listing);
 
-  const saved = await prisma.listing.upsert({
+  const saved = await db.listing.upsert({
     where: {
       source_externalId: {
         source: listing.source,
@@ -229,7 +239,7 @@ export async function upsertListing(
     update: {
       url: listing.url,
       title: listing.title,
-      description: listing.description,
+      description: listing.description?.slice(0, 20_000),
       imageUrl: listing.imageUrl,
       propertyType: listing.propertyType,
       zoneId: zone.id,
@@ -254,7 +264,7 @@ export async function upsertListing(
       externalId: listing.externalId,
       url: listing.url,
       title: listing.title,
-      description: listing.description,
+      description: listing.description?.slice(0, 20_000),
       imageUrl: listing.imageUrl,
       propertyType: listing.propertyType,
       zoneId: zone.id,
@@ -278,46 +288,66 @@ export async function upsertListing(
     select: { id: true },
   });
 
+  const changes = listingChanges(existing, listing);
+  const eventIds: string[] = [];
+  for (const change of changes) {
+    const event = await db.listingEvent.create({ data: { listingId: saved.id, ...change, occurredAt: now } });
+    eventIds.push(event.id);
+  }
   return {
     id: saved.id,
     created: !existing,
+    eventIds,
   };
+}
+
+export function listingChanges(
+  existing: { price: number | null; status: ListingStatus } | null,
+  listing: Pick<NormalizedListing, "status" | "price">,
+) {
+  const changes: { kind: ListingEventKind; oldPrice?: number; newPrice?: number }[] = [];
+  if (!existing) return [{ kind: "DETECTED" as const, newPrice: listing.price }];
+  const price = listing.price;
+  if (existing.price !== null && price !== undefined && price !== existing.price) {
+    changes.push({ kind: price < existing.price ? "PRICE_DOWN" : "PRICE_UP", oldPrice: existing.price, newPrice: price });
+  }
+  const active = (listing.status ?? "ACTIVE") === "ACTIVE";
+  if (active !== (existing.status === "ACTIVE")) {
+    changes.push({ kind: active ? "AVAILABLE" : "UNAVAILABLE", newPrice: price ?? existing.price ?? undefined });
+  }
+  return changes;
 }
 
 export async function markMissingListingsUnavailable(
   source: string,
   seenExternalIds: string[],
-  missingThreshold = 3,
+  db: Prisma.TransactionClient,
 ) {
-  if (seenExternalIds.length === 0) {
-    return 0;
-  }
-
-  await prisma.listing.updateMany({
-    where: {
-      source,
-      status: "ACTIVE",
-      externalId: { notIn: seenExternalIds },
-    },
+  if (seenExternalIds.length === 0) return [];
+  const now = new Date();
+  const where: Prisma.ListingWhereInput = {
+    source, status: "ACTIVE", externalId: { notIn: seenExternalIds },
+  };
+  await db.listing.updateMany({
+    where,
     data: {
       missingChecks: { increment: 1 },
-      lastCheckedAt: new Date(),
+      lastCheckedAt: now,
     },
   });
 
-  const result = await prisma.listing.updateMany({
-    where: {
-      source,
-      status: "ACTIVE",
-      missingChecks: { gte: missingThreshold },
-    },
+  const removed = await db.listing.updateManyAndReturn({
+    where: { ...where, missingChecks: { gte: 3 }, lastSeenAt: { lte: new Date(now.getTime() - 24 * 3_600_000) } },
     data: {
       status: "UNAVAILABLE",
-      lastCheckedAt: new Date(),
+      lastCheckedAt: now,
     },
+    select: { id: true, price: true },
   });
-
-  return result.count;
+  return db.listingEvent.createManyAndReturn({
+    data: removed.map((row) => ({ listingId: row.id, kind: "UNAVAILABLE", newPrice: row.price, occurredAt: now })),
+    select: { id: true },
+  });
 }
 
 export async function listingExists(source: string, externalId: string) {

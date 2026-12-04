@@ -1,47 +1,114 @@
+import { Client } from "pg";
+import type { ScanResult, WatchSource } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { notifyNewListings } from "@/lib/notifications";
-import { scanLocalRealEstateSources } from "@/worker/sources/local-real-estate";
+import { inCrawl, newCrawl } from "@/lib/fetch-html";
+import { markMissingListingsUnavailable, upsertListing } from "@/lib/listings";
+import { enqueueAgencyEvents } from "@/lib/notification-queue";
+import { getActiveSearchConfig } from "@/lib/search-config";
+import { scanAgency, tracksAbsence } from "@/worker/sources/local-real-estate";
 
-export async function runScan() {
-  const run = await prisma.scanRun.create({
-    data: {
-      source: "local-real-estate",
-    },
+const minute = 60_000;
+export const concurrency = () => Math.min(3, Math.max(1, Number(process.env.CRAWL_CONCURRENCY) || 2));
+export const effectiveInterval = (source: WatchSource) => Math.max(source.scanIntervalMinutes, 10);
+
+export function nextAgencyScan(source: WatchSource, success: boolean, retryAt: number, now: number) {
+  const interval = effectiveInterval(source) * minute;
+  const backoff = success ? interval : Math.min(24 * 60 * minute, interval * 2 ** Math.min(source.consecutiveErrors + 1, 8));
+  return new Date(Math.max(now + backoff, retryAt));
+}
+
+export async function schedulerLock() {
+  const client = new Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000, keepAlive: true });
+  client.on("error", () => {
+    console.error("Se perdió el bloqueo de planificación");
+    process.exit(1);
   });
+  await client.connect();
+  const result = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(621701, 2) AS locked");
+  if (result.rows[0].locked) return client;
+  await client.end();
+  return null;
+}
 
-  try {
-    console.log("Consultando inmobiliarias locales.");
-    const result = await scanLocalRealEstateSources();
-    const notifiedCount = await notifyNewListings(result.createdListingIds);
-
-    await prisma.scanRun.update({
-      where: { id: run.id },
-      data: {
-        ok: true,
-        finishedAt: new Date(),
-        foundCount: result.foundCount,
-        createdCount: result.createdCount,
-        updatedCount: result.updatedCount,
-        unavailableCount: result.unavailableCount,
-        sourceStats: result.sourceStats,
-      },
-    });
-
-    console.log(
-      `Scan de inmobiliarias locales completado. Encontrados: ${result.foundCount}. Creados: ${result.createdCount}. Actualizados: ${result.updatedCount}. No disponibles: ${result.unavailableCount}. Notificados: ${notifiedCount}. Omitidos: ${result.skippedCount}. Errores: ${result.errorCount}.`,
-    );
-
-    return result;
-  } catch (error) {
-    await prisma.scanRun.update({
-      where: { id: run.id },
-      data: {
-        ok: false,
-        finishedAt: new Date(),
-        errorMessage: error instanceof Error ? error.message : String(error),
-      },
-    });
-
-    throw error;
+export async function runAgency(source: WatchSource) {
+  const run = await prisma.scanRun.create({ data: { source: source.key } });
+  // Reserva el siguiente turno incluso si el proceso se interrumpe.
+  await prisma.watchSource.update({
+    where: { id: source.id },
+    data: { nextScanAt: new Date(Date.now() + effectiveInterval(source) * minute), manualRequestedAt: null },
+  });
+  const crawl = newCrawl(source.baseUrl, source.crawlDelaySeconds);
+  const config = await getActiveSearchConfig();
+  const listings = await inCrawl(crawl, () => scanAgency(source.key, config)).catch((error: unknown) => {
+    crawl.issue ||= error instanceof Error ? error.message : "Error al comprobar la agencia";
+    return [];
+  });
+  if (!listings.length && !crawl.issue && !["irizar", "onena"].includes(source.key)) {
+    crawl.issue = "Sin fichas reconocibles para las zonas configuradas";
   }
+  const done = new Date();
+  const issue = crawl.issue.slice(0, 250);
+  const trusted = !issue;
+  const foundCount = listings.length;
+
+  const stats = await prisma.$transaction(async (db) => {
+    const eventIds: string[] = [];
+    let createdCount = 0;
+    for (const listing of listings) {
+      const result = await upsertListing(listing, db);
+      if (result.created) createdCount += 1;
+      eventIds.push(...result.eventIds);
+    }
+    for (const [url, matched] of crawl.checkpoints) {
+      await db.crawlDetail.upsert({
+        where: { source_url: { source: source.key, url } },
+        create: { source: source.key, url, matched, checkedAt: done },
+        update: { matched, checkedAt: done },
+      });
+    }
+    const removed = trusted && source.baselineReady && tracksAbsence.has(source.key)
+      ? await markMissingListingsUnavailable(source.key, listings.map((listing) => listing.externalId), db)
+      : [];
+    eventIds.push(...removed.map((event) => event.id));
+    if (source.baselineReady) await enqueueAgencyEvents(db, run.id, eventIds);
+    const errors = trusted ? 0 : source.consecutiveErrors + 1;
+    const result: ScanResult = trusted
+      ? (createdCount ? "NEW_LISTINGS" : "NO_NEWS")
+      : (errors >= 3 ? "PERSISTENT_ERROR" : crawl.successes ? "PARTIAL" : "UNREACHABLE");
+    const counts = { foundCount, createdCount, updatedCount: foundCount - createdCount, unavailableCount: removed.length };
+    await db.scanRun.update({ where: { id: run.id }, data: {
+      ...counts, result, ok: trusted, finishedAt: done, errorMessage: issue || null,
+      sourceStats: { requests: crawl.requests, partial: Boolean(issue), retryAt: crawl.retryAt || null, delaySeconds: crawl.delay / 1000 },
+    } });
+    await db.watchSource.update({ where: { id: source.id }, data: {
+      consecutiveErrors: errors, lastResult: result, lastSuccessAt: trusted ? done : undefined,
+      baselineReady: source.baselineReady || trusted,
+      nextScanAt: nextAgencyScan(source, trusted, crawl.retryAt, done.getTime()),
+    } });
+    return { result, ...counts };
+  }, { timeout: 45_000 });
+
+  console.log(`${source.key} · ${stats.result} · ${foundCount} anuncios · ${stats.createdCount} nuevos · ${Math.round((+done - +run.startedAt) / 1000)} s`);
+  return stats;
+}
+
+export async function recordScanFailure(source: WatchSource) {
+  const now = new Date();
+  const result = source.consecutiveErrors >= 2 ? "PERSISTENT_ERROR" : "UNREACHABLE";
+  await prisma.$transaction([
+    prisma.scanRun.updateMany({
+      where: { source: source.key, finishedAt: null },
+      data: { finishedAt: now, result, errorMessage: "No se pudo completar o guardar la comprobación" },
+    }),
+    prisma.watchSource.update({ where: { id: source.id }, data: {
+      lastResult: result, consecutiveErrors: { increment: 1 }, nextScanAt: nextAgencyScan(source, false, 0, +now),
+    } }),
+  ]);
+}
+
+export async function closeInterruptedScans() {
+  await prisma.scanRun.updateMany({
+    where: { finishedAt: null },
+    data: { finishedAt: new Date(), result: "UNREACHABLE", errorMessage: "El rastreador se reinició durante la comprobación" },
+  });
 }

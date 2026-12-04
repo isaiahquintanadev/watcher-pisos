@@ -1,8 +1,10 @@
 import * as cheerio from "cheerio";
-import { fetchHtmlWithTimeout } from "@/lib/fetch-html";
+import { fetchHtmlWithTimeout, partialCrawl } from "@/lib/fetch-html";
 import type { NormalizedListing } from "@/lib/listings";
 import type { ActiveSearchConfig } from "@/lib/search-config";
 import { findConfiguredZone, inferPropertyType } from "@/lib/search-config";
+import { readDetails } from "./details";
+import { MAX_PAGES } from "./pagination";
 
 const BASE_URL = "https://chomon.net/";
 const DEFAULT_LISTING_URL = "https://chomon.net/comprar/";
@@ -20,15 +22,20 @@ export async function fetchChomonListings(config: ActiveSearchConfig): Promise<N
   const maxPages = parseMaxPages(initialHtml);
   const detailUrls = new Set(parseDetailUrls(initialHtml, listingUrl));
 
-  for (let page = 2; page <= maxPages; page += 1) {
-    const html = await fetchAjaxPage(page, maxPages);
+  if (maxPages > MAX_PAGES) partialCrawl("El índice supera el límite de páginas de la comprobación");
+  for (let page = 2; page <= Math.min(maxPages, MAX_PAGES); page += 1) {
+    const html = await fetchAjaxPage(page, maxPages).catch((error: Error) => {
+      partialCrawl(error.message);
+      return null;
+    });
+    if (html === null) break;
 
     for (const url of parseDetailUrls(html, listingUrl)) {
       detailUrls.add(url);
     }
   }
 
-  const listings = await mapWithConcurrency([...detailUrls], 3, async (url) => parseDetail(await fetchHtml(url), url, config));
+  const listings = await readDetails("chomon", [...detailUrls], async (url) => parseDetail(await fetchHtml(url), url, config));
   return dedupe(listings);
 }
 
@@ -171,20 +178,6 @@ function dedupe(listings: Array<NormalizedListing | null>) {
   return [...byId.values()];
 }
 
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  concurrency: number,
-  task: (item: T) => Promise<R>,
-) {
-  const results: R[] = [];
-
-  for (let index = 0; index < items.length; index += concurrency) {
-    const batch = items.slice(index, index + concurrency);
-    results.push(...await Promise.all(batch.map(task)));
-  }
-
-  return results;
-}
 
 function cleanText(value: string) {
   return value.replace(/\s+/g, " ").trim();

@@ -58,6 +58,8 @@ model Listing {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
   zone            Zone?         @relation(fields: [zoneId], references: [id])
+  personal        ListingPersonal[]
+  events          ListingEvent[]
 
   @@unique([source, externalId])
   @@index([source])
@@ -69,6 +71,7 @@ model Listing {
   @@index([propertyType])
   @@index([zoneName])
   @@index([firstSeenAt])
+  @@index([source, url])
 }
 
 model WatchSource {
@@ -79,6 +82,13 @@ model WatchSource {
   listingUrl        String
   isActive          Boolean  @default(true)
   crawlDelaySeconds Int      @default(30)
+  scanIntervalMinutes Int    @default(10)
+  nextScanAt        DateTime?
+  manualRequestedAt DateTime?
+  lastSuccessAt     DateTime?
+  lastResult        ScanResult?
+  consecutiveErrors Int      @default(0)
+  baselineReady     Boolean  @default(false)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 }
@@ -121,4 +131,144 @@ model ScanRun {
   unavailableCount Int     @default(0)
   sourceStats     Json?
   errorMessage    String?
+  result          ScanResult?
+
+  @@index([source, startedAt(sort: Desc)])
+}
+
+enum UserRole {
+  ADMIN
+  USER
+}
+
+enum ListingEventKind {
+  DETECTED
+  PRICE_DOWN
+  PRICE_UP
+  UNAVAILABLE
+  AVAILABLE
+}
+
+enum ScanResult {
+  NO_NEWS
+  NEW_LISTINGS
+  PARTIAL
+  UNREACHABLE
+  PERSISTENT_ERROR
+}
+
+enum DeliveryChannel {
+  EMAIL
+  PUSH
+}
+
+enum DeliveryStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  EXPIRED
+}
+
+model AppUser {
+  id                 String            @id @default(cuid())
+  email              String            @unique
+  accessSubject      String?           @unique
+  role               UserRole          @default(USER)
+  isActive           Boolean           @default(true)
+  zoneSlugs          String[]          @default([])
+  sourceKeys         String[]          @default([])
+  propertyTypes      String[]          @default([])
+  minPrice           Int?
+  maxPrice           Int?
+  minArea            Int?
+  minRooms           Int?
+  excludedKeywords   String[]          @default([])
+  emailEnabled       Boolean           @default(false)
+  emailDestination   String?
+  emailTypes         String[]          @default([])
+  notifyKinds        ListingEventKind[] @default([DETECTED, PRICE_DOWN])
+  createdAt          DateTime          @default(now())
+  personal           ListingPersonal[]
+  subscriptions      PushSubscription[]
+  deliveries         NotificationJob[]
+}
+
+model ListingPersonal {
+  userId      String
+  listingId   String
+  seenAt      DateTime?
+  savedAt     DateTime?
+  dismissedAt DateTime?
+  notes       String?
+  user        AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing     Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@id([userId, listingId])
+  @@index([userId, savedAt])
+  @@index([listingId])
+}
+
+model ListingEvent {
+  id         String           @id @default(cuid())
+  listingId  String
+  kind       ListingEventKind
+  oldPrice   Int?
+  newPrice   Int?
+  occurredAt DateTime         @default(now())
+  listing    Listing          @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, occurredAt(sort: Desc)])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  label     String
+  createdAt DateTime @default(now())
+  user      AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobs      NotificationJob[]
+
+  @@index([userId])
+}
+
+model NotificationJob {
+  id             String          @id @default(cuid())
+  dedupeKey      String          @unique
+  userId         String
+  subscriptionId String?
+  eventIds       String[]
+  channel        DeliveryChannel
+  status         DeliveryStatus  @default(PENDING)
+  attempts       Int             @default(0)
+  nextAttemptAt  DateTime        @default(now())
+  leaseUntil     DateTime?
+  expiresAt      DateTime
+  createdAt      DateTime        @default(now())
+  finishedAt     DateTime?
+  lastError      String?
+  user           AppUser         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription   PushSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([status, nextAttemptAt])
+  @@index([finishedAt])
+}
+
+model OperationStatus {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model CrawlDetail {
+  source    String
+  url       String
+  checkedAt DateTime @default(now())
+  matched   Boolean
+
+  @@id([source, url])
+  @@index([checkedAt])
 }

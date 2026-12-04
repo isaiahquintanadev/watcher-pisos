@@ -1,58 +1,67 @@
 import "dotenv/config";
+import { setTimeout as sleep } from "node:timers/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaultSearchConfig } from "@/lib/search-config";
-import { runScan } from "@/worker/run";
+import { closeInterruptedScans, concurrency, recordScanFailure, runAgency, schedulerLock } from "@/worker/run";
+
+async function diskAllowsScan() {
+  const path = process.env.WATCHER_OPS_PATH;
+  if (!path) return true;
+  try {
+    const data = JSON.parse(await readFile(`${path}/host.json`, "utf8")) as { diskPercent: number; diskFreeBytes: number };
+    return data.diskPercent < 90 && data.diskFreeBytes >= 2 * 1024 ** 3;
+  } catch {
+    return true;
+  }
+}
 
 async function main() {
+  const lock = await schedulerLock();
+  if (!lock) return;
   await ensureDefaultSearchConfig();
-
-  console.log("Worker periodico iniciado.");
-
-  while (true) {
-    const startedAt = new Date();
-
+  await closeInterruptedScans();
+  const running = new Set<string>();
+  let stopping = false;
+  let capacity = concurrency();
+  let capacityAt = 0;
+  process.on("SIGTERM", () => { stopping = true; });
+  while (!stopping) {
     try {
-      await runScan();
-    } catch (error) {
-      console.error("El scan ha fallado:", error);
+      if (Date.now() >= capacityAt) {
+        const settings = await prisma.operationStatus.findUnique({ where: { key: "settings" } });
+        const value = (settings?.value as { concurrency?: number } | null)?.concurrency;
+        capacity = value && value >= 1 && value <= 3 ? value : concurrency();
+        capacityAt = Date.now() + 60_000;
+      }
+      const slots = capacity - running.size;
+      if (slots > 0 && await diskAllowsScan()) {
+        const now = new Date();
+        const due = await prisma.watchSource.findMany({
+          where: {
+            isActive: true, key: { notIn: [...running] }, OR: [
+              { nextScanAt: null }, { nextScanAt: { lte: now } },
+            ],
+          },
+          orderBy: [{ manualRequestedAt: { sort: "asc", nulls: "last" } }, { nextScanAt: { sort: "asc", nulls: "first" } }, { key: "asc" }],
+          take: slots,
+        });
+        for (const source of due) {
+          running.add(source.key);
+          void runAgency(source).catch(() => recordScanFailure(source)).catch(() => {
+            console.error(`No se pudo guardar el resultado de ${source.key}`);
+          }).finally(() => running.delete(source.key));
+        }
+      }
+      await writeFile("/tmp/watcher-crawler-heartbeat", "");
+      await sleep(6000);
+    } catch {
+      console.error("El planificador no pudo consultar PostgreSQL");
+      await sleep(15_000);
     }
-
-    const intervalMinutes = await getScanIntervalMinutes();
-    console.log(`Proxima revision en ${intervalMinutes} minuto(s).`);
-    await waitUntilNextScan(startedAt);
   }
+  while (running.size) await sleep(250);
+  await lock.end();
 }
 
-async function getScanIntervalMinutes() {
-  const settings = await prisma.searchSettings.findUnique({
-    where: { id: "default" },
-    select: { scanIntervalMinutes: true },
-  });
-
-  return Math.max(1, settings?.scanIntervalMinutes ?? 60);
-}
-
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function waitUntilNextScan(previousRunStartedAt: Date) {
-  while (true) {
-    const intervalMinutes = await getScanIntervalMinutes();
-    const nextRunAt =
-      previousRunStartedAt.getTime() + intervalMinutes * 60 * 1000;
-    const remainingMs = nextRunAt - Date.now();
-
-    if (remainingMs <= 0) {
-      return;
-    }
-
-    await sleep(Math.min(remainingMs, 15_000));
-  }
-}
-
-main().catch(async (error) => {
-  console.error(error);
-  await prisma.$disconnect();
-  process.exit(1);
-});
+main().catch(() => { process.exitCode = 1; }).finally(() => prisma.$disconnect());

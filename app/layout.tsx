@@ -1,22 +1,18 @@
-import type { Metadata } from "next";
-import { startWebScheduler } from "@/lib/web-scheduler";
+import type { Metadata, Viewport } from "next";
+import { PwaLifecycle } from "./components/pwa";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "watcher-pisos",
-  description: "Panel self-hosted para monitorizar anuncios inmobiliarios.",
+  title: { default: "Watcher Pisos", template: "%s · Watcher Pisos" },
+  description: "Seguimiento de anuncios inmobiliarios.",
+  applicationName: "Watcher Pisos",
+  robots: { index: false, follow: false },
+  icons: { icon: "/icon-192.png", apple: "/apple-icon.png" },
+  appleWebApp: { capable: true, title: "Watcher Pisos", statusBarStyle: "default" },
 };
 
-startWebScheduler();
+export const viewport: Viewport = { themeColor: "#f6f4ee", viewportFit: "cover" };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
-  return (
-    <html lang="es" className="h-full antialiased">
-      <body className="flex min-h-full flex-col">{children}</body>
-    </html>
-  );
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return <html lang="es"><body>{children}<PwaLifecycle /></body></html>;
 }

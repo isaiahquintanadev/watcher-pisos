@@ -1,57 +1,104 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-common: &common
+  image: watcher-pisos-app:${WATCHER_VERSION:-local}
+  restart: unless-stopped
+  init: true
+  depends_on:
+    db:
+      condition: service_healthy
+  logging: *logging
+  environment: &env
+    NODE_ENV: production
+    NEXT_TELEMETRY_DISABLED: "1"
+    DATABASE_URL: ${WATCHER_CONTAINER_DATABASE_URL:-postgresql://watcher:watcher@db:5432/watcher_pisos}
+    APP_URL: ${APP_URL:-https://pisos.isaiahhub.com}
+    CF_ACCESS_ISSUER: ${CF_ACCESS_ISSUER:-}
+    CF_ACCESS_AUDIENCE: ${CF_ACCESS_AUDIENCE:-}
+    WATCHER_ADMIN_EMAIL: ${WATCHER_ADMIN_EMAIL:-}
+    WATCHER_VERSION: ${WATCHER_VERSION:-local}
+    WATCHER_OPS_PATH: /run/watcher-ops
+    CRAWL_CONCURRENCY: ${CRAWL_CONCURRENCY:-2}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SMTP_FROM: ${SMTP_FROM:-}
+    VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+    VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+    VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+  volumes:
+    - ./.watcher-state/metrics:/run/watcher-ops:ro
+
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *logging
+    cpus: 1.25
+    mem_limit: 640m
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-watcher_pisos}
       POSTGRES_USER: ${POSTGRES_USER:-watcher}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-watcher}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-watcher} -d ${POSTGRES_DB:-watcher_pisos}"]
-      interval: 10s
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 15s
       timeout: 5s
       retries: 5
 
   web:
-    build:
-      context: .
-    restart: unless-stopped
-    environment:
-      NODE_ENV: production
-      NEXT_TELEMETRY_DISABLED: "1"
-      DATABASE_URL: postgresql://${POSTGRES_USER:-watcher}:${POSTGRES_PASSWORD:-watcher}@db:5432/${POSTGRES_DB:-watcher_pisos}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-}
+    <<: *common
+    build: .
+    cpus: 1.0
+    mem_limit: 512m
     ports:
-      - "${WEB_PORT:-3000}:3000"
-    depends_on:
-      db:
-        condition: service_healthy
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    environment:
+      <<: *env
+      SMTP_PASSWORD: ""
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/salud',{signal:AbortSignal.timeout(4500)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 25s
+      timeout: 6s
+      retries: 4
+      start_period: 30s
 
   worker:
-    build:
-      context: .
-    restart: unless-stopped
-    command: npm run worker:loop
+    <<: *common
+    command: ["npm", "run", "worker:loop"]
+    cpus: 1.25
+    mem_limit: 768m
+    stop_grace_period: 1m
     environment:
-      NODE_ENV: production
-      NEXT_TELEMETRY_DISABLED: "1"
-      DATABASE_URL: postgresql://${POSTGRES_USER:-watcher}:${POSTGRES_PASSWORD:-watcher}@db:5432/${POSTGRES_DB:-watcher_pisos}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM: ${SMTP_FROM:-}
-    depends_on:
-      db:
-        condition: service_healthy
+      <<: *env
+      SMTP_PASSWORD: ""
+      VAPID_PRIVATE_KEY: ""
+    healthcheck:
+      test: ["CMD", "node", "-e", "try{process.exit(Date.now()-require('node:fs').statSync('/tmp/watcher-crawler-heartbeat').mtimeMs<90000?0:1)}catch{process.exit(1)}"]
+      interval: 30s
+      timeout: 4s
+      retries: 3
+      start_period: 30s
+
+  notifier:
+    <<: *common
+    command: ["npm", "run", "worker:notify"]
+    cpus: .55
+    mem_limit: 320m
+    healthcheck:
+      test: ["CMD", "node", "-e", "try{process.exit(Date.now()-require('node:fs').statSync('/tmp/watcher-notifier-heartbeat').mtimeMs<120000?0:1)}catch{process.exit(1)}"]
+      interval: 30s
+      timeout: 4s
+      retries: 3
+      start_period: 30s
 
 volumes:
   postgres_data:

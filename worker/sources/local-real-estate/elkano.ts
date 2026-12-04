@@ -1,9 +1,10 @@
 import * as cheerio from "cheerio";
-import { fetchHtmlWithTimeout } from "@/lib/fetch-html";
+import { fetchHtmlWithTimeout, partialCrawl } from "@/lib/fetch-html";
 import type { NormalizedListing } from "@/lib/listings";
 import type { ActiveSearchConfig } from "@/lib/search-config";
 import { findConfiguredZone, inferPropertyType, normalize } from "@/lib/search-config";
-import { fetchAllPaginatedHtmls } from "./pagination";
+import { fetchAllPaginatedHtmls, MAX_PAGES } from "./pagination";
+import { readDetails } from "./details";
 
 const ELKANO_URL = "https://inmobiliariaelkano.com/";
 const ELKANO_AJAX_URL = "https://inmobiliariaelkano.com/wp-admin/admin-ajax.php";
@@ -26,7 +27,7 @@ export async function fetchElkanoListings(config: ActiveSearchConfig): Promise<N
   const detailUrls = await getElkanoDetailUrls(source?.listingUrl);
   const byExternalId = new Map<string, NormalizedListing>();
 
-  const listings = await mapWithConcurrency(detailUrls, 2, async (url) => {
+  const listings = await readDetails("elkano", detailUrls, async (url) => {
     const html = await fetchHtml(url);
     return parseElkanoListingDetail(html, url, config);
   });
@@ -142,8 +143,14 @@ async function fetchListingIndexHtmls(url: string) {
   const maxPages = parseJetSmartFiltersMaxPages(initialHtml);
 
   if (maxPages > 1) {
-    for (let page = 2; page <= maxPages; page += 1) {
-      htmls.push(await fetchElkanoAjaxListingPage(page, maxPages));
+    if (maxPages > MAX_PAGES) partialCrawl("El índice supera el límite de páginas de la comprobación");
+    for (let page = 2; page <= Math.min(maxPages, MAX_PAGES); page += 1) {
+      const html = await fetchElkanoAjaxListingPage(page, maxPages).catch((error: Error) => {
+        partialCrawl(error.message);
+        return null;
+      });
+      if (html === null) break;
+      htmls.push(html);
     }
 
     return htmls;
@@ -281,19 +288,4 @@ function parseArea(text: string) {
 
 function cleanText(value: string) {
   return value.replace(/\s+/g, " ").trim();
-}
-
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  concurrency: number,
-  task: (item: T) => Promise<R>,
-) {
-  const results: R[] = [];
-
-  for (let index = 0; index < items.length; index += concurrency) {
-    const batch = items.slice(index, index + concurrency);
-    results.push(...await Promise.all(batch.map(task)));
-  }
-
-  return results;
 }

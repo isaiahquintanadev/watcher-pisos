@@ -148,8 +148,6 @@ export async function ensureDefaultSearchConfig() {
 }
 
 export async function getActiveSearchConfig() {
-  await ensureDefaultSearchConfig();
-
   const [sources, zones, settings] = await Promise.all([
     prisma.watchSource.findMany({
       where: { isActive: true },
