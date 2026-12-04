@@ -13,7 +13,7 @@ export function newCrawl(base: string, delaySeconds: number) {
     delay: Math.max(2, delaySeconds) * 1000,
     deadline: Date.now() + 7 * 60_000,
     remaining: 32, requests: 0, successes: 0, nextRequest: 0, retryAt: 0,
-    issue: "", stopped: false, tail: Promise.resolve(),
+    issue: "", stopped: false, exhausted: false, tail: Promise.resolve(),
     cache: new Map<string, string>(),
     checkpoints: new Map<string, boolean>(),
   };
@@ -41,7 +41,7 @@ function stop(crawl: Crawl, message: string, retryAt = 0): never {
 }
 
 function checkHost(url: URL, crawl: Crawl) {
-  if (url.protocol !== "https:" || url.port || url.username || url.password ||
+  if (url.href.length > 1800 || url.protocol !== "https:" || url.port || url.username || url.password ||
     url.hostname.replace(/^www\./, "") !== crawl.hostname) {
     throw new Error("URL fuera del dominio público de la agencia");
   }
@@ -53,6 +53,7 @@ async function request(url: URL, init: RequestInit, maxWait: number, crawl?: Cra
     checkHost(url, crawl);
     const wait = Math.max(0, crawl.nextRequest - Date.now());
     if (crawl.remaining <= 0 || Date.now() + wait + 1000 >= crawl.deadline) {
+      crawl.exhausted = true;
       stop(crawl, "Se alcanzó el límite de tiempo o peticiones de la comprobación");
     }
     await sleep(wait);

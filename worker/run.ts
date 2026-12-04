@@ -43,7 +43,7 @@ export async function runAgency(source: WatchSource) {
     crawl.issue ||= error instanceof Error ? error.message : "Error al comprobar la agencia";
     return [];
   });
-  if (!listings.length && !crawl.issue && !["irizar", "onena"].includes(source.key)) {
+  if (!listings.length && !crawl.issue && !["irizar", "onena", "inmohappy"].includes(source.key)) {
     crawl.issue = "Sin fichas reconocibles para las zonas configuradas";
   }
   const done = new Date();
@@ -74,7 +74,7 @@ export async function runAgency(source: WatchSource) {
     const errors = trusted ? 0 : source.consecutiveErrors + 1;
     const result: ScanResult = trusted
       ? (createdCount ? "NEW_LISTINGS" : "NO_NEWS")
-      : (errors >= 3 ? "PERSISTENT_ERROR" : crawl.successes ? "PARTIAL" : "UNREACHABLE");
+      : (errors >= 3 && !crawl.exhausted ? "PERSISTENT_ERROR" : crawl.successes ? "PARTIAL" : "UNREACHABLE");
     const counts = { foundCount, createdCount, updatedCount: foundCount - createdCount, unavailableCount: removed.length };
     await db.scanRun.update({ where: { id: run.id }, data: {
       ...counts, result, ok: trusted, finishedAt: done, errorMessage: issue || null,
@@ -83,7 +83,7 @@ export async function runAgency(source: WatchSource) {
     await db.watchSource.update({ where: { id: source.id }, data: {
       consecutiveErrors: errors, lastResult: result, lastSuccessAt: trusted ? done : undefined,
       baselineReady: source.baselineReady || trusted,
-      nextScanAt: nextAgencyScan(source, trusted, crawl.retryAt, done.getTime()),
+      nextScanAt: nextAgencyScan(source, trusted || crawl.exhausted, crawl.retryAt, done.getTime()),
     } });
     return { result, ...counts };
   }, { timeout: 45_000 });

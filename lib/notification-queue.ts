@@ -4,7 +4,7 @@ import { createTransporter } from "@/lib/notifications";
 import { eventLabels, preferenceConditions } from "@/lib/preferences";
 import { money } from "@/lib/format";
 import { pushConfig, validPushEndpoint } from "@/lib/push-config";
-import webPush from "web-push";
+import { sendNotification } from "web-push";
 
 const expiresIn = 36 * 3_600_000;
 const maxAttempts = 6;
@@ -120,7 +120,7 @@ async function deliver(job: NotificationJob) {
   const vapid = pushConfig();
   if (!vapid) throw new Error("PUSH_CONFIG");
   try {
-    await webPush.sendNotification({
+    await sendNotification({
       endpoint: subscription.endpoint,
       keys: { p256dh: subscription.p256dh, auth: subscription.auth },
     }, JSON.stringify({

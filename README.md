@@ -60,7 +60,7 @@ Las preferencias de novedades y avisos se comparten. Los avisos salen de la cola
 - Umbral de aviso al 80 % o por debajo de 5 GiB libres. Al 90 % o por debajo de 2 GiB se pausan los rastreos. Se omiten copias si el espacio de trabajo es insuficiente.
 - Hasta tres reinicios controlados por servicio en 24 horas, con 30 minutos de separación. Docker y el túnel arrancan con el sistema.
 - Las alertas agrupan incidencias persistentes sin informes diarios. El apagado o la pérdida de conectividad requieren supervisión externa si se quiere detectar desde fuera.
-- Conserva las imágenes etiquetadas de las últimas versiones que necesites. Retira imágenes concretas del proyecto una vez comprobada la nueva versión. Los volúmenes quedan excluidos de esa limpieza.
+- La limpieza semanal conserva la imagen desplegada y dos anteriores del proyecto. Los volúmenes quedan excluidos.
 
 Para comprobar una copia, ejecuta `bash ops/restore-check.sh .watcher-state/backups/FECHA.dump`. El script restaura en un PostgreSQL aislado sin red. Para una recuperación, restaura primero en un volumen independiente, comprueba los datos y prepara la URL y el volumen de destino antes del cambio. La copia local protege frente a fallos lógicos, pero comparte el disco del miniPC. La recuperación de ese disco requiere una copia externa propia.
 

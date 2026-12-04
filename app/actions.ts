@@ -79,7 +79,7 @@ export async function savePreferences(data: FormData) {
       zoneSlugs: zones.map((zone) => zone.slug).filter((slug) => data.getAll("zones").includes(slug)),
       sourceKeys: sources.map((source) => source.key).filter((key) => data.getAll("sources").includes(key)),
       propertyTypes: propertyTypes.map(([id]) => id).filter((id) => data.getAll("types").includes(id)),
-      minPrice, maxPrice, emailEnabled: data.has("email"),
+      minPrice, maxPrice, emailEnabled: data.has("email"), emailTypes: [],
       notifyKinds: (Object.keys(eventLabels) as (keyof typeof eventLabels)[]).filter((kind) => data.getAll("events").includes(kind)),
     },
   });

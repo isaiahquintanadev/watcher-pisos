@@ -21,7 +21,8 @@ export async function scanAgency(key: string, config: ActiveSearchConfig) {
   const connector = connectors.get(key);
   if (!connector) throw new Error("Agencia sin conector implementado");
   const listings = await connector(config);
-  const valid = listings.filter((listing) => listing.source === key && listing.externalId && listing.title && listing.url);
+  const valid = listings.filter((listing) => listing.source === key && listing.externalId && listing.title &&
+    listing.zoneSlug !== "sin-zona" && listing.url.length <= 1800);
   return [...new Map(valid.map((listing) => [listing.externalId, listing])).values()];
 }
 
