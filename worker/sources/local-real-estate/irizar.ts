@@ -1,25 +1,40 @@
 import * as cheerio from "cheerio";
 import { fetchHtmlWithTimeout, partialCrawl } from "@/lib/fetch-html";
 import type { NormalizedListing } from "@/lib/listings";
-import { findConfiguredZone, inferPropertyType, normalize, type ActiveSearchConfig } from "@/lib/search-config";
+import { findConfiguredZone, inferPropertyType, type ActiveSearchConfig } from "@/lib/search-config";
 import { fetchAllPaginatedHtmls } from "./pagination";
 
 const searchUrl = "https://www.irizar.es/es/buscador";
 const headers = { Accept: "text/html", "Accept-Language": "es-ES,es;q=0.9" };
+const localCities = [
+  { province: "48", location: "7524", zoneSlugs: ["astrabudua", "erandio"] },
+  { province: "48", location: "7553", zoneSlugs: ["leioa"] },
+];
 type Zones = Pick<ActiveSearchConfig, "zones">;
 
 export async function fetchIrizarListings(config: ActiveSearchConfig) {
   const index = new URL(config.sources.find((source) => source.key === "irizar")?.listingUrl ?? searchUrl);
+  const zones = config.zones.map((zone) => zone.slug);
+  const cities = localCities.filter((city) => city.zoneSlugs.some((slug) => zones.includes(slug)))
+    .map(({ province, location }) => ({ province, location }));
+  const additional = config.zones.filter((zone) => !localCities.some((city) => city.zoneSlugs.includes(zone.slug)));
+  if (additional.length) cities.push(...await fetchCities(index, { zones: additional }));
+  return scanCities(index, cities, config);
+}
+
+async function fetchCities(index: URL, config: Zones) {
   const cityForm = cheerio.load(await fetchPage(index.href));
-  const cities = cityForm("#sf_location option[data-province]").toArray().flatMap((element) => {
+  return cityForm("#sf_location option[data-province]").toArray().flatMap((element) => {
     const option = cityForm(element);
     const town = option.text().trim();
     const location = option.attr("value");
     const province = option.attr("data-province");
     if (!location || !province || !/^\d+$/.test(location) || !/^\d+$/.test(province)) return [];
-    const includesAstrabudua = normalize(town) === "erandio" && config.zones.some((zone) => zone.slug === "astrabudua");
-    return includesAstrabudua || findConfiguredZone(town, config) ? [{ province, location }] : [];
+    return findConfiguredZone(town, config) ? [{ province, location }] : [];
   });
+}
+
+async function scanCities(index: URL, cities: { province: string; location: string }[], config: Zones) {
   const result = new Map<string, NormalizedListing>();
   if (!cities.length) partialCrawl("El buscador público de Irizar no muestra municipios configurados");
 

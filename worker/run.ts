@@ -37,7 +37,8 @@ export async function runAgency(source: WatchSource) {
     where: { id: source.id },
     data: { nextScanAt: new Date(Date.now() + effectiveInterval(source) * minute), manualRequestedAt: null },
   });
-  const crawl = newCrawl(source.baseUrl, source.crawlDelaySeconds);
+  // Irizar anuncia cuatro minutos entre peticiones y se consulta por municipio.
+  const crawl = newCrawl(source.baseUrl, source.crawlDelaySeconds, source.key === "irizar" ? 36 : undefined);
   const config = await getActiveSearchConfig();
   const { listings, recognizedCount } = await inCrawl(crawl, () => scanAgency(source.key, config)).catch((error: unknown) => {
     crawl.issue ||= error instanceof Error ? error.message : "Error al comprobar la agencia";

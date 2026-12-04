@@ -50,6 +50,8 @@ Autoriza previamente el correo de la persona en Cloudflare Access. Añade ese mi
 
 Administración muestra cobertura, errores, próxima ejecución, últimas copias, recursos y cola. Configura los minutos y pausas por agencia. Una comprobación manual entra en el planificador y respeta las esperas vigentes. Se procesan hasta 2 agencias a la vez por defecto y una petición por agencia. Se aplican robots.txt, Crawl-Delay, Retry-After, límites de tiempo y tamaño, y backoff. Las retiradas inferidas requieren un índice con cobertura conocida, tres comprobaciones completas y al menos un día de ausencia. Las primeras comprobaciones completas establecen la línea de base sin avisos históricos.
 
+Irizar se consulta por municipio cada 60 minutos. Su pausa publicada de 240 segundos se aplica entre peticiones y su ventana de comprobación permite completar la paginación.
+
 Las preferencias de novedades y avisos se comparten. Los avisos salen de la cola por agencia, con hasta seis intentos y caducidad a las 36 horas. El correo usa SMTP, y push exige consentimiento por dispositivo. Las suscripciones rechazadas como caducadas se eliminan. La PWA consulta los datos privados siempre por red.
 
 ## Mantenimiento y restauración

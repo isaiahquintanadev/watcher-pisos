@@ -6,6 +6,7 @@ export type ActiveSearchConfig = Awaited<ReturnType<typeof getActiveSearchConfig
 const DEFAULT_SOURCES = [
   {
     key: "onena",
+    scanIntervalMinutes: 10,
     name: "Inmobiliaria Onena",
     baseUrl: "https://www.inmobiliariaonena.com/",
     listingUrl: "https://www.inmobiliariaonena.com/",
@@ -14,6 +15,7 @@ const DEFAULT_SOURCES = [
   },
   {
     key: "elkano",
+    scanIntervalMinutes: 30,
     name: "Inmobiliaria Elkano",
     baseUrl: "https://inmobiliariaelkano.com/",
     listingUrl: "https://inmobiliariaelkano.com/encargos-sitemap.xml",
@@ -22,6 +24,7 @@ const DEFAULT_SOURCES = [
   },
   {
     key: "galea",
+    scanIntervalMinutes: 20,
     name: "Inmobiliaria Galea",
     baseUrl: "https://www.inmobiliariagalea.com/",
     listingUrl: "https://www.inmobiliariagalea.com/inmuebles/venta/piso/bizkaia/leioa/",
@@ -30,6 +33,7 @@ const DEFAULT_SOURCES = [
   },
   {
     key: "inmohappy",
+    scanIntervalMinutes: 60,
     name: "InmoHappy Leioa",
     baseUrl: "https://inmohappy.com/",
     listingUrl: "https://inmohappy.com/leioa",
@@ -38,6 +42,7 @@ const DEFAULT_SOURCES = [
   },
   {
     key: "pisosleioa",
+    scanIntervalMinutes: 20,
     name: "AZ Inmobiliaria Leioa",
     baseUrl: "https://pisoscompraventaleioa.com/",
     listingUrl: "https://pisoscompraventaleioa.com/inmuebles/",
@@ -46,6 +51,7 @@ const DEFAULT_SOURCES = [
   },
   {
     key: "chomon",
+    scanIntervalMinutes: 30,
     name: "Chomon",
     baseUrl: "https://chomon.net/",
     listingUrl: "https://chomon.net/comprar/",
@@ -54,6 +60,7 @@ const DEFAULT_SOURCES = [
   },
   {
     key: "irizar",
+    scanIntervalMinutes: 60,
     name: "Irizar",
     baseUrl: "https://www.irizar.es/",
     listingUrl: "https://www.irizar.es/es/buscador",
@@ -62,6 +69,7 @@ const DEFAULT_SOURCES = [
   },
   {
     key: "ankar",
+    scanIntervalMinutes: 20,
     name: "Inmobiliaria Ankar",
     baseUrl: "https://www.inmobiliaria-ankar.com/",
     listingUrl: "https://www.inmobiliaria-ankar.com/inmuebles/venta/piso/bizkaia/erandio/",
@@ -70,6 +78,7 @@ const DEFAULT_SOURCES = [
   },
   {
     key: "casalist",
+    scanIntervalMinutes: 20,
     name: "Casalist",
     baseUrl: "https://casalist.es/",
     listingUrl: "https://casalist.es/inmuebles/",
@@ -78,6 +87,7 @@ const DEFAULT_SOURCES = [
   },
   {
     key: "lacasa",
+    scanIntervalMinutes: 20,
     name: "La Casa",
     baseUrl: "https://www.lacasa.net/",
     listingUrl: "https://www.lacasa.net/inmobiliarias/75-estudio-astrabudua-2024-s-l",

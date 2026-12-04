@@ -7,11 +7,11 @@ const robotsCache = new Map<string, { until: number; rules: ReturnType<typeof ro
 type Crawl = ReturnType<typeof newCrawl>;
 const context = new AsyncLocalStorage<Crawl>();
 
-export function newCrawl(base: string, delaySeconds: number) {
+export function newCrawl(base: string, delaySeconds: number, maxMinutes = 7) {
   return {
     hostname: new URL(base).hostname.replace(/^www\./, ""),
     delay: Math.max(2, delaySeconds) * 1000,
-    deadline: Date.now() + 7 * 60_000,
+    deadline: Date.now() + maxMinutes * 60_000,
     remaining: 32, requests: 0, successes: 0, recognizedDetails: 0, nextRequest: 0, retryAt: 0,
     issue: "", stopped: false, exhausted: false, tail: Promise.resolve(),
     cache: new Map<string, string>(),
